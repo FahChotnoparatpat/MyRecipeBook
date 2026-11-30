@@ -129,3 +129,46 @@ describe("backup and restore", () => {
     expect(r.skipped).toBe(4);
   });
 });
+
+describe("review fixes (2026-11-30)", () => {
+  it("v0 record round-trips every field (whole object, minus the new `v`)", () => {
+    const { v, ...rest } = C.normalizeRecipe(v0());
+    expect(rest).toEqual(v0());
+  });
+  it("never throws on malformed nested entries; skips them", () => {
+    const r = C.normalizeRecipe({ id: "a", title: "x", ingredients: [null, 3, "1 egg", { section: "S", items: [null, "salt"] }], remixOf: [null, "x", { id: "r", title: "T" }], steps: [null, "Stir"] });
+    expect(r.ingredients).toEqual([{ section: "", items: ["1 egg"] }, { section: "S", items: ["salt"] }]);
+    expect(r.remixOf).toEqual([{ id: "r", title: "T" }]);
+    expect(r.steps).toEqual(["Stir"]);
+  });
+  it("parseBackup never throws on damaged entries; skips and counts them", () => {
+    const text = JSON.stringify({ app: "clip-and-cook", version: 1, recipes: [{ id: "a", title: "ok", ingredients: [null], remixOf: [null] }, { id: "b/c", title: "slash" }], grocery: [{ id: "g/1", text: "x" }], cookbooks: [] });
+    let r;
+    expect(() => { r = C.parseBackup(text); }).not.toThrow();
+    expect(r.ok).toBe(true);
+    expect(r.recipes.map(x => x.id)).toEqual(["a"]);
+    expect(r.skipped).toBe(2);
+  });
+  it("sourceType ignores prototype keys", () => {
+    expect(C.normalizeRecipe({ sourceType: "toString" }).sourceType).toBe("manual");
+    expect(C.normalizeRecipe({ sourceType: "constructor" }).sourceType).toBe("manual");
+  });
+  it("exportedAt is kept only when it is a real date", () => {
+    const base = { app: "clip-and-cook", version: 1, recipes: [] };
+    expect(C.parseBackup(JSON.stringify({ ...base, exportedAt: { x: 1 } })).exportedAt).toBe("");
+    expect(C.parseBackup(JSON.stringify({ ...base, exportedAt: "junk" })).exportedAt).toBe("");
+    expect(C.parseBackup(JSON.stringify({ ...base, exportedAt: "2026-11-30T00:00:00.000Z" })).exportedAt).toBe("2026-11-30T00:00:00.000Z");
+  });
+  it("normalizeGrocery never throws and rejects ids with a slash", () => {
+    expect(C.normalizeGrocery({ text: "milk" }, "a/b")).toBeNull();
+  });
+  it("cleanClaudeRecipe drops identity and flags Claude must not set", () => {
+    const r = C.cleanClaudeRecipe({ id: "ex-gochujang-noodles", v: 9, example: true, favorite: true, title: "Soup" });
+    expect(r.id).toBeUndefined();
+    expect(r.v).toBeUndefined();
+    expect(r.example).toBe(false);
+    expect(r.favorite).toBe(false);
+    expect(r.title).toBe("Soup");
+    expect(C.cleanClaudeRecipe("nope")).toBeNull();
+  });
+});

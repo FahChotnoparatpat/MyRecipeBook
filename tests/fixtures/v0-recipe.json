@@ -2,7 +2,10 @@
   "id": "ex-gochujang-noodles",
   "title": "Gochujang Butter Noodles",
   "description": "Glossy, spicy-sweet noodles from a viral reel.",
+  "author": "A creator",
+  "sourceUrl": "https://www.instagram.com/reel/abc123/",
   "sourceType": "social",
+  "image": "/_blob/0123456789abcdef0123456789abcdef",
   "servings": "2 servings",
   "prepTime": 5, "cookTime": 10, "totalTime": 15,
   "ingredients": [
@@ -12,5 +15,5 @@
   "steps": ["Cook the noodles according to the package. Reserve 1/4 cup cooking water.", "Melt the butter in a pan, add garlic, and cook 30 seconds."],
   "notes": "Example recipe. The original was in the reel's pinned comment.",
   "course": "Dinner", "cuisine": "Korean", "tags": ["noodles", "spicy", "quick"], "cookbooks": ["Weeknight"],
-  "favorite": false, "example": true, "remixOf": [], "createdAt": 1764464400000
+  "favorite": true, "example": true, "remixOf": [{"id": "r1", "title": "Butter noodles"}], "createdAt": 1764464400000
 }

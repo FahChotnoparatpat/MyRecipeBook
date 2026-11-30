@@ -279,10 +279,20 @@ function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, "");
 /* normalize anything (Claude output, db doc) into a recipe */
 const isRecord = o => !!o && typeof o === "object" && !Array.isArray(o);
 const isNewer = o => Number(o.v) > FORMAT_VERSION;
+const validId = id => typeof id === "string" && /^[A-Za-z0-9_\-.~:@+]{1,200}$/.test(id) && id !== "." && id !== "..";
+/* A recipe as Claude returned it: drop anything Claude must not decide (identity, version, flags). */
+function cleanClaudeRecipe(o) {
+  if (!isRecord(o)) return null;
+  const { id, v, ...rest } = o;
+  return { ...rest, example: false, favorite: false };
+}
 /* Returns null for anything that isn't a record, or a record from a newer format (skip it; never overwrite it). */
 function normalizeRecipe(o, extra = {}) {
   if (!isRecord(o) || isNewer(o)) return null;
-  let ingredients = arr(o.ingredients).map(g => typeof g === "string" ? {section: "", items: [g]} : {section: str(g.section), items: arr(g.items).map(str).filter(Boolean)}).filter(g => g.items.length);
+  const textOnly = v => typeof v === "string" || typeof v === "number" ? str(v) : "";
+  let ingredients = arr(o.ingredients)
+    .map(g => typeof g === "string" ? {section: "", items: [str(g)]} : isRecord(g) ? {section: textOnly(g.section), items: arr(g.items).map(textOnly).filter(Boolean)} : null)
+    .filter(g => g && g.items.length && g.items[0]);
   const merged = [];
   for (const g of ingredients) { const last = merged[merged.length - 1]; if (last && last.section === g.section) last.items.push(...g.items); else merged.push(g); }
   const course = COURSES.find(c => c.toLowerCase() === str(o.course).toLowerCase()) || "";
@@ -292,20 +302,20 @@ function normalizeRecipe(o, extra = {}) {
     description: str(o.description),
     author: str(o.author),
     sourceUrl: safeUrl(str(o.sourceUrl)),
-    sourceType: SRC_LABEL[o.sourceType] ? o.sourceType : "manual",
+    sourceType: Object.prototype.hasOwnProperty.call(SRC_LABEL, o.sourceType) ? o.sourceType : "manual",
     image: safeImg(o.image),
     servings: str(o.servings),
     prepTime: num(o.prepTime), cookTime: num(o.cookTime), totalTime: num(o.totalTime),
     ingredients: merged,
-    steps: arr(o.steps).map(s => str(s).replace(/^\s*(step\s*)?\d+[.):]\s*/i, "")).filter(Boolean),
+    steps: arr(o.steps).map(s => textOnly(s).replace(/^\s*(step\s*)?\d+[.):]\s*/i, "")).filter(Boolean),
     notes: str(o.notes),
     course,
     cuisine: str(o.cuisine),
-    tags: [...new Set(arr(o.tags).map(t => str(t).toLowerCase()).filter(Boolean))].slice(0, 12),
-    cookbooks: [...new Set(arr(o.cookbooks).map(str).filter(Boolean))],
+    tags: [...new Set(arr(o.tags).map(t => textOnly(t).toLowerCase()).filter(Boolean))].slice(0, 12),
+    cookbooks: [...new Set(arr(o.cookbooks).map(textOnly).filter(Boolean))],
     favorite: !!o.favorite,
     example: !!o.example,
-    remixOf: arr(o.remixOf).map(x => ({id: str(x.id), title: str(x.title)})).filter(x => x.title),
+    remixOf: arr(o.remixOf).filter(isRecord).map(x => ({id: str(x.id), title: str(x.title)})).filter(x => x.title),
     createdAt: Number(o.createdAt) || Date.now(),
     v: FORMAT_VERSION,
     ...extra
@@ -313,9 +323,11 @@ function normalizeRecipe(o, extra = {}) {
 }
 function normalizeGrocery(o, id) {
   if (!isRecord(o) || isNewer(o)) return null;
-  const text = str(o.text);
+  const gid = id ?? o.id;
+  if (!validId(gid)) return null;
+  const text = typeof o.text === "string" ? str(o.text) : "";
   if (!text) return null;
-  return { id: str(id ?? o.id), text, bought: !!o.bought, boughtAt: Number(o.boughtAt) || 0,
+  return { id: gid, text, bought: !!o.bought, boughtAt: Number(o.boughtAt) || 0,
     recipeId: str(o.recipeId), recipeTitle: str(o.recipeTitle), createdAt: Number(o.createdAt) || 0, v: FORMAT_VERSION };
 }
 
@@ -326,7 +338,10 @@ function makeBackup({ recipes = [], cookbooks = [], grocery = [] } = {}, now = D
 }
 /* Reads a backup file's text. Never throws. {ok:false, error} for a damaged, foreign or newer file;
    otherwise the validated records, with bad ones skipped and counted. */
+function safeNormalize(fn, ...a) { try { return fn(...a); } catch { return null; } }
+const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 function parseBackup(text) {
+  if (typeof text !== "string" || text.length > MAX_BACKUP_BYTES) return { ok: false, error: "This file is too large to be a Clip & Cook backup." };
   let d;
   try { d = JSON.parse(text); } catch { return { ok: false, error: "This isn't a Clip & Cook backup file (it couldn't be read)." }; }
   if (!isRecord(d) || d.app !== "clip-and-cook") return { ok: false, error: "This isn't a Clip & Cook backup file." };
@@ -338,16 +353,17 @@ function parseBackup(text) {
   let skipped = 0;
   const recipes = [];
   for (const raw of d.recipes) {
-    const r = isRecord(raw) && typeof raw.id === "string" && raw.id ? normalizeRecipe(raw) : null;
+    const r = isRecord(raw) && validId(raw.id) ? safeNormalize(normalizeRecipe, raw) : null;
     r ? recipes.push(r) : skipped++;
   }
   const grocery = [];
   for (const raw of arr(d.grocery)) {
-    const g = isRecord(raw) && typeof raw.id === "string" && raw.id ? normalizeGrocery(raw, raw.id) : null;
+    const g = isRecord(raw) ? safeNormalize(normalizeGrocery, raw, raw.id) : null;
     g ? grocery.push(g) : skipped++;
   }
   const cookbooks = [...new Set(arr(d.cookbooks).map(str).filter(Boolean))];
-  return { ok: true, recipes, grocery, cookbooks, skipped, exportedAt: str(d.exportedAt) };
+  const at = typeof d.exportedAt === "string" && !isNaN(Date.parse(d.exportedAt)) ? d.exportedAt : "";
+  return { ok: true, recipes, grocery, cookbooks, skipped, exportedAt: at };
 }
 
 /* ---------- quantity scaling ---------- */
@@ -398,7 +414,7 @@ function textToIng(t) {
 root.CCCore = Object.freeze({
   FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL,
   esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf,
-  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup,
+  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, validId, MAX_BACKUP_BYTES,
   toNum, fmtNum, splitQty, ingToText, textToIng
 });
 })(typeof window !== "undefined" ? window : globalThis);
@@ -407,12 +423,18 @@ root.CCCore = Object.freeze({
 <script>
 (() => {
 "use strict";
-const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, splitQty, ingToText, textToIng } = window.CCCore;
+const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, MAX_BACKUP_BYTES, splitQty, ingToText, textToIng } = window.CCCore;
 
 const S = {
   recipes: [], cookbooks: [], grocery: [], loaded: false,
   filter: {kind: "all", value: null}, q: "", sort: "new",
-  tray: new Set(), dbOk: false, crash: ""
+  tray: new Set(), dbOk: false, crash: "", loadErr: "", busy: false,
+  // What the store has confirmed (no pending local write): rollback targets, never a captured on-screen copy.
+  confirmed: {recipes: new Map(), grocery: new Map()}, confirmedBooks: [], pendingBooks: new Set(), booksLocked: false,
+  ready: {recipes: false, grocery: false, books: false},          // a non-cache snapshot has arrived
+  allIds: {recipes: new Set(), grocery: new Set()},               // every stored id, readable or not
+  newerIds: {recipes: new Set(), grocery: new Set()},             // stored by a newer format: never overwrite
+  unreadable: {recipes: [], grocery: []}                          // raw docs we couldn't read: kept, and included in backups
 };
 let db = null, sample = null, mcp = null, assets = null, downloads = null;
 
@@ -451,15 +473,20 @@ function putBack(list, id, prev) {
   if (prev) { if (i >= 0) list[i] = prev; else list.push(prev); }
   else if (i >= 0) list.splice(i, 1);
 }
+/* After a failed write: if the screen still shows the value this call wrote, show the store's confirmed copy
+   instead. If something newer replaced it (another click, a snapshot), leave it: the store's snapshot is the truth. */
+function rollBack(list, confirmed, id, wrote) {
+  const cur = list.find(x => x.id === id);
+  if (wrote === null ? !cur : cur === wrote) putBack(list, id, confirmed.get(id) || null);
+}
 const quoted = t => "“" + (t.length > 40 ? t.slice(0, 39) + "…" : t) + "”";
 async function saveRecipe(r) {
-  const prev = S.recipes.find(x => x.id === r.id) || null;
   putBack(S.recipes, r.id, r);
   render();
   if (!db) { toast("Saved for this visit only — storage isn't available here."); return true; }
   try { const { id, ...body } = r; await db.collection("recipes").doc(r.id).set(body); return true; }
   catch (e) {
-    putBack(S.recipes, r.id, prev); render();
+    rollBack(S.recipes, S.confirmed.recipes, r.id, r); render();
     toast(e?.code === "quota_exceeded" ? "Your recipe box is full. Delete a few recipes, then save again." : `Couldn't save ${quoted(r.title)}. Try again.`);
     return false;
   }
@@ -470,12 +497,32 @@ async function deleteRecipe(id) {
   putBack(S.recipes, id, null); S.tray.delete(id); render();
   if (!db) return true;
   try { await db.collection("recipes").doc(id).delete(); return true; }
-  catch { putBack(S.recipes, id, prev); if (wasPicked) S.tray.add(id); render(); toast(`Couldn't delete ${quoted(prev?.title || "that recipe")}. It's still in your box.`); return false; }
+  catch { rollBack(S.recipes, S.confirmed.recipes, id, null); if (wasPicked) S.tray.add(id); render(); toast(`Couldn't delete ${quoted(prev?.title || "that recipe")}. It's still in your box.`); return false; }
 }
-async function saveCookbooks(prev) {
-  if (!db) return;
-  try { await db.doc("meta/cookbooks").set({names: S.cookbooks, v: FORMAT_VERSION}); }
-  catch { if (prev) { S.cookbooks = prev; render(); } toast("Couldn't save the cookbook list. Try again."); }
+/* Adds cookbook names. Merges with what the store holds (never rewrites the list from local state);
+   on failure removes only the names this call added. */
+async function addCookbooks(names) {
+  names = [...new Set(names.map(str).filter(Boolean))].filter(n => !S.cookbooks.includes(n));
+  if (!names.length) return true;
+  if (!db) { S.cookbooks = [...S.cookbooks, ...names]; render(); return true; }
+  if (S.booksLocked) { toast("Your cookbooks were saved by a newer version of Clip & Cook. Reload the page to update it, then try again."); return false; }
+  if (!S.ready.books) { toast("Your cookbooks are still loading. Try again in a moment."); return false; }
+  names.forEach(n => S.pendingBooks.add(n));
+  S.cookbooks = [...new Set([...S.cookbooks, ...names])]; render();
+  try {
+    const cur = await db.doc("meta/cookbooks").get();
+    const data = cur.exists ? cur.data() : null;
+    if (data && Number(data.v) > FORMAT_VERSION) throw {code: "newer"};
+    const stored = data ? arr(data.names).filter(x => typeof x === "string").map(str).filter(Boolean) : [];
+    await db.doc("meta/cookbooks").set({names: [...new Set([...stored, ...names])], v: FORMAT_VERSION});
+    names.forEach(n => S.pendingBooks.delete(n));
+    return true;
+  } catch (e) {
+    names.forEach(n => S.pendingBooks.delete(n));
+    S.cookbooks = S.cookbooks.filter(n => !names.includes(n) || S.confirmedBooks.includes(n)); render();
+    toast(e?.code === "newer" ? "Your cookbooks were saved by a newer version of Clip & Cook. Reload the page, then try again." : "Couldn't save the new cookbook. Try again.");
+    return false;
+  }
 }
 
 /* ---------- rendering: shell ---------- */
@@ -515,14 +562,14 @@ function renderSide() {
   $("#mobileNav").innerHTML = `<div class="mobile-brand"><div class="brand-mark">C</div><h1 style="font-size:20px">Clip &amp; Cook</h1></div>
     <div class="hscroll">${all.map(navBtn).join("")}<button class="nav-item" id="addCbM">+ Cookbook</button><button class="nav-item" id="bkOpenM">Back up</button></div>`;
   $("#addCb").onclick = () => { $("#cbForm").hidden = !$("#cbForm").hidden; $("#cbName").focus(); };
-  const add = () => { const v = str($("#cbName").value); if (!v) return; if (!S.cookbooks.includes(v)) { const prevBooks = [...S.cookbooks]; S.cookbooks.push(v); saveCookbooks(prevBooks); } S.filter = {kind: "cookbook", value: v}; render(); };
+  const add = () => { const v = str($("#cbName").value); if (!v) return; addCookbooks([v]); S.filter = {kind: "cookbook", value: v}; render(); };
   $("#cbSave").onclick = add; $("#cbName").onkeydown = e => { if (e.key === "Enter") add(); };
   $("#addCbM").onclick = () => openCookbookSheet();
   $("#bkOpen").onclick = openBackupSheet; $("#bkOpenM").onclick = openBackupSheet;
 }
 function openCookbookSheet() {
   const sh = sheet("New cookbook", `<label class="field"><span>Name</span><input id="cbNameM" type="text" placeholder="e.g. Weeknight"></label><div class="row"><button class="btn primary" id="cbSaveM">Create cookbook</button></div>`);
-  $("#cbSaveM", sh).onclick = () => { const v = str($("#cbNameM", sh).value); if (!v) return; if (!S.cookbooks.includes(v)) { const prevBooks = [...S.cookbooks]; S.cookbooks.push(v); saveCookbooks(prevBooks); } S.filter = {kind: "cookbook", value: v}; closeSheet(); render(); };
+  $("#cbSaveM", sh).onclick = () => { const v = str($("#cbNameM", sh).value); if (!v) return; addCookbooks([v]); S.filter = {kind: "cookbook", value: v}; closeSheet(); render(); };
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".nav-item[data-kind]"); if (!b) return;
@@ -579,8 +626,12 @@ function renderTray() {
   if (n) { $("#trayClear").onclick = () => { S.tray.clear(); render(); }; $("#trayGo").onclick = openRemix; }
 }
 function renderNotice() {
-  if (S.crash) { $("#notice").innerHTML = `<div class="notice"><b>Something went wrong on this page.</b> Your saved recipes are safe. Reload the page. If it keeps happening, copy this message: <code>${esc(S.crash)}</code></div>`; return; }
-  $("#notice").innerHTML = S.loaded && !S.dbOk ? `<div class="notice">Recipes can't be saved in this view, so anything you add lasts until you close the page. Open this page on claude.ai while signed in to keep your recipe box.</div>` : "";
+  const parts = [];
+  if (S.crash) parts.push(`<div class="notice row" style="justify-content:space-between"><span><b>Something went wrong on this page.</b> Reload it before making more changes. If it keeps happening, copy this message: <code>${esc(S.crash)}</code></span><button class="btn small" id="crashOk">Dismiss</button></div>`);
+  if (S.loadErr) parts.push(`<div class="notice">${esc(S.loadErr)}</div>`);
+  if (S.loaded && !S.dbOk) parts.push(`<div class="notice">Recipes can't be saved in this view, so anything you add lasts until you close the page. Open this page on claude.ai while signed in to keep your recipe box.</div>`);
+  $("#notice").innerHTML = parts.join("");
+  const ok = $("#crashOk"); if (ok) ok.onclick = () => { S.crash = ""; renderNotice(); };
 }
 function render() {
   for (const part of [renderSide, renderGrid, renderTray, renderNotice]) {
@@ -616,12 +667,11 @@ try { gGroup = localStorage.getItem("cc-ggroup") || "recipe"; } catch {}
 async function gSet(item) {
   const next = normalizeGrocery(item, item.id);
   if (!next) return false;
-  const prev = S.grocery.find(x => x.id === next.id) || null;
   putBack(S.grocery, next.id, next);
   if (!db) return true;
   try { const { id, ...b } = next; await db.collection("grocery").doc(id).set(b); return true; }
   catch (e) {
-    putBack(S.grocery, next.id, prev); render();
+    rollBack(S.grocery, S.confirmed.grocery, next.id, next); render();
     toast(e?.code === "quota_exceeded" ? "Your grocery list is full. Clear bought items, then try again." : `Couldn't update ${quoted(next.text)} on your grocery list. Try again.`);
     return false;
   }
@@ -629,18 +679,21 @@ async function gSet(item) {
 async function gDel(ids) {
   const prevs = S.grocery.filter(x => ids.includes(x.id));
   S.grocery = S.grocery.filter(x => !ids.includes(x.id)); render();
-  if (!db) return;
+  if (!db) return 0;
   let failed = 0;
   for (const g of prevs) {
     try { await db.collection("grocery").doc(g.id).delete(); }
-    catch { failed++; putBack(S.grocery, g.id, g); }
+    catch { failed++; rollBack(S.grocery, S.confirmed.grocery, g.id, null); }
   }
   if (failed) { render(); toast(`Couldn't remove ${failed} item${failed === 1 ? "" : "s"} from the list. They're back. Try again.`); }
+  return failed;
 }
-function addGrocery(texts, recipe) {
+/* Resolves with how many items were saved (failures show their own message). */
+async function addGrocery(texts, recipe) {
   const now = Date.now();
-  texts.forEach((t, i) => gSet({id: "g" + uid().slice(1) + i, text: t, bought: false, recipeId: recipe?.id || "", recipeTitle: recipe?.title || "", createdAt: now + i}));
+  const writes = texts.map((t, i) => gSet({id: "g" + uid().slice(1) + i, text: t, bought: false, recipeId: recipe?.id || "", recipeTitle: recipe?.title || "", createdAt: now + i}));
   render();
+  return (await Promise.all(writes)).filter(Boolean).length;
 }
 function gRow(g) {
   return `<div class="g-item${g.bought ? " bought" : ""}" data-gid="${esc(g.id)}">
@@ -688,13 +741,13 @@ function renderGrocery() {
     if (t.id === "gAddBtn") addNew();
     else if (t.closest(".g-del")) gDel([t.closest("[data-gid]").dataset.gid]);
     else if (t.dataset.gg) { gGroup = t.dataset.gg; try { localStorage.setItem("cc-ggroup", gGroup); } catch {} renderGrocery(); }
-    else if (t.id === "gClearBought") { gDel(S.grocery.filter(g => g.bought).map(g => g.id)); toast("Cleared bought items"); }
+    else if (t.id === "gClearBought") { gDel(S.grocery.filter(g => g.bought).map(g => g.id)).then(failed => { if (!failed) toast("Cleared bought items"); }); }
     else if (t.id === "gCopy") {
       const need = S.grocery.filter(g => !g.bought);
       copyText("Grocery list\n" + need.map(g => "- " + g.text).join("\n"), t);
     } else if (t.id === "gClearAll") {
       $("#gConfirm").innerHTML = `<div class="confirm"><span>Remove all ${S.grocery.length} items from the list?</span><button class="btn small danger" id="gYes">Clear list</button><button class="btn small" id="gNo">Keep them</button></div>`;
-    } else if (t.id === "gYes") { gDel(S.grocery.map(g => g.id)); toast("Grocery list cleared"); }
+    } else if (t.id === "gYes") { gDel(S.grocery.map(g => g.id)).then(failed => { if (!failed) toast("Grocery list cleared"); }); }
     else if (t.id === "gNo") $("#gConfirm").innerHTML = "";
   });
 })();
@@ -723,8 +776,8 @@ function openGroceryPicker(r, factor = 1) {
   $("#gpGo", sh).onclick = () => {
     const texts = [...list.querySelectorAll(".g-item")].filter(row => $(".gp-c", row).checked).map(row => str($(".gp-t", row).value)).filter(Boolean);
     if (!texts.length) return;
-    addGrocery(texts, r); closeSheet();
-    toast(`Added ${texts.length} item${texts.length === 1 ? "" : "s"} to your grocery list`);
+    closeSheet();
+    addGrocery(texts, r).then(n => { if (n) toast(`Added ${n} item${n === 1 ? "" : "s"} to your grocery list`); });
   };
   draw();
 }
@@ -734,11 +787,19 @@ function lastBackupText() {
   let last = 0; try { last = Number(localStorage.getItem("cc-lastBackup")) || 0; } catch {}
   return last ? "Last backup from this device: " + new Date(last).toLocaleDateString() : "No backup from this device yet.";
 }
-function backupJson() { return JSON.stringify(makeBackup({recipes: S.recipes, cookbooks: allCookbooks(), grocery: S.grocery}), null, 1); }
+function backupReady() { return !S.dbOk || (S.ready.recipes && S.ready.grocery && S.ready.books && !S.loadErr); }
+function unreadableCount() { return S.unreadable.recipes.length + S.unreadable.grocery.length; }
+function backupJson() {
+  const b = makeBackup({recipes: S.recipes, cookbooks: allCookbooks(), grocery: S.grocery});
+  if (unreadableCount()) b.unreadable = {recipes: S.unreadable.recipes, grocery: S.unreadable.grocery};
+  return JSON.stringify(b, null, 1);
+}
+const NOT_READY = "Your recipe box is still loading, so a backup now could be incomplete. Try again in a moment.";
 function openBackupSheet() {
   const sh = sheet("Back up & restore", `
     <section class="panel"><h3>Back up</h3>
-      <p class="help">Saves all ${S.recipes.length} recipe${S.recipes.length === 1 ? "" : "s"}, your cookbooks and your grocery list to one file. Keep it somewhere safe, like Files, OneDrive or an email to yourself. ${esc(lastBackupText())}</p>
+      <p class="help">Saves all ${S.recipes.length} recipe${S.recipes.length === 1 ? "" : "s"}, your cookbooks and your grocery list to one file. Keep it somewhere safe, like Files, OneDrive or an email to yourself. ${esc(lastBackupText())}
+      ${unreadableCount() ? ` ${unreadableCount()} saved entr${unreadableCount() === 1 ? "y" : "ies"} couldn't be read by this version of the app. ${unreadableCount() === 1 ? "It's" : "They're"} included in the file as-is.` : ""}</p>
       <div class="row"><button class="btn primary" id="bkSave">Save backup file</button><button class="btn" id="bkCopy">Copy backup text</button></div>
       <div id="bkStatus"></div></section>
     <section class="panel"><h3>Restore</h3>
@@ -748,6 +809,7 @@ function openBackupSheet() {
   const bkStatus = (html, err) => $("#bkStatus", sh).innerHTML = html ? `<div class="status${err ? " err" : ""}">${html}</div>` : "";
   const markBackedUp = () => { try { localStorage.setItem("cc-lastBackup", String(Date.now())); } catch {} renderSide(); };
   $("#bkSave", sh).onclick = async () => {
+    if (!backupReady()) { bkStatus(NOT_READY, true); return; }
     if (!downloads) { bkStatus("Saving files isn't available here. Use “Copy backup text” and paste it into a note or an email to yourself.", true); return; }
     const btn = $("#bkSave", sh); btn.disabled = true;
     const d = new Date(), stamp = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -760,6 +822,7 @@ function openBackupSheet() {
     btn.disabled = false;
   };
   $("#bkCopy", sh).onclick = () => {
+    if (!backupReady()) { bkStatus(NOT_READY, true); return; }
     const json = backupJson();
     const showCopyBox = text => {
       bkStatus('Select all the text below, copy it, and paste it somewhere safe.<textarea id="bkText" style="min-height:160px;margin-top:8px"></textarea>');
@@ -772,21 +835,29 @@ function openBackupSheet() {
     const file = e.target.files[0], out = $("#rsStatus", sh);
     if (!file) return;
     const say = (html, err) => out.innerHTML = `<div class="status${err ? " err" : ""}">${html}</div>`;
+    if (file.size > MAX_BACKUP_BYTES) { say("This file is too large to be a Clip &amp; Cook backup. Nothing was changed.", true); return; }
     let text = "";
     try { text = await file.text(); } catch { say("That file couldn't be opened. Pick the backup file again.", true); return; }
     const b = parseBackup(text);
     if (!b.ok) { say(esc(b.error) + " Nothing was changed.", true); return; }
     if (!db) { say("Restoring needs your recipe box storage. Open Clip &amp; Cook on claude.ai while signed in, then restore.", true); return; }
-    const have = new Set(S.recipes.map(r => r.id));
-    const replaced = b.recipes.filter(r => have.has(r.id)).length;
+    if (!backupReady()) { say(NOT_READY, true); return; }
+    // Never write over a record saved by a newer version of the app.
+    const blocked = b.recipes.filter(r => S.newerIds.recipes.has(r.id)).length + b.grocery.filter(g => S.newerIds.grocery.has(g.id)).length;
+    b.recipes = b.recipes.filter(r => !S.newerIds.recipes.has(r.id));
+    b.grocery = b.grocery.filter(g => !S.newerIds.grocery.has(g.id));
+    const replaced = b.recipes.filter(r => S.allIds.recipes.has(r.id)).length;
+    const gReplaced = b.grocery.filter(g => S.allIds.grocery.has(g.id)).length;
     out.innerHTML = `<div class="confirm" style="border-color:var(--accent)"><span>
       This backup${b.exportedAt ? " from " + esc(new Date(b.exportedAt).toLocaleDateString()) : ""} has <b>${b.recipes.length}</b> recipe${b.recipes.length === 1 ? "" : "s"}
-      (${b.recipes.length - replaced} new, ${replaced} replacing ones you have), <b>${b.grocery.length}</b> grocery item${b.grocery.length === 1 ? "" : "s"} and ${b.cookbooks.length} cookbook${b.cookbooks.length === 1 ? "" : "s"}.
-      ${b.skipped ? b.skipped + " damaged entr" + (b.skipped === 1 ? "y" : "ies") + " will be skipped." : ""}</span>
+      (${b.recipes.length - replaced} new${replaced ? `, and ${replaced} that will <b>replace your current version</b>` : ""}), <b>${b.grocery.length}</b> grocery item${b.grocery.length === 1 ? "" : "s"}${gReplaced ? ` (${gReplaced} replacing current ones)` : ""} and ${b.cookbooks.length} cookbook${b.cookbooks.length === 1 ? "" : "s"}.
+      ${b.skipped ? b.skipped + " damaged entr" + (b.skipped === 1 ? "y" : "ies") + " will be skipped." : ""}
+      ${blocked ? blocked + " entr" + (blocked === 1 ? "y was" : "ies were") + " saved by a newer version of the app and will be left alone." : ""}</span>
       <button class="btn small primary" id="rsGo">Restore</button><button class="btn small" id="rsNo">Cancel</button></div>`;
     $("#rsNo", sh).onclick = () => { out.innerHTML = ""; e.target.value = ""; };
     $("#rsGo", sh).onclick = async () => {
-      $("#rsGo", sh).disabled = true; $("#rsNo", sh).disabled = true;
+      $("#rsGo", sh).disabled = true; $("#rsNo", sh).disabled = true; e.target.disabled = true;
+      S.busy = true;
       let done = 0, failed = 0;
       const total = b.recipes.length + b.grocery.length;
       const progress = () => { if (sh.isConnected) say(`<div class="spinner"></div><span>Restoring… ${done + failed} of ${total}</span>`); };
@@ -798,8 +869,9 @@ function openBackupSheet() {
           progress();
         }
       }
-      const books = [...new Set([...S.cookbooks, ...b.cookbooks])];
-      if (books.length !== S.cookbooks.length) { const prevBooks = [...S.cookbooks]; S.cookbooks = books; await saveCookbooks(prevBooks); }
+      const booksOk = await addCookbooks(b.cookbooks);
+      if (!booksOk) failed++;
+      S.busy = false; e.target.disabled = false; e.target.value = "";
       render();
       if (!sh.isConnected) { toast(failed ? `Restore finished with ${failed} item(s) not restored.` : "Restore finished."); return; }
       say(failed ? `Restored ${done} of ${total}. ${failed} couldn't be written. Run the restore again to retry them; it won't create duplicates.` : `Restored ${done} item${done === 1 ? "" : "s"}. Your recipe box is up to date.`, failed > 0);
@@ -816,7 +888,7 @@ function sheet(title, body, headExtra = "") {
   $("#overlay").addEventListener("mousedown", e => { if (e.target.id === "overlay") closeSheet(); });
   return $(".sheet", root);
 }
-function closeSheet() { if (window.__abort) { try { window.__abort.abort(); } catch {} window.__abort = null; } $("#sheetRoot").innerHTML = ""; }
+function closeSheet() { if (S.busy) { toast("Still saving. One moment."); return; } if (window.__abort) { try { window.__abort.abort(); } catch {} window.__abort = null; } $("#sheetRoot").innerHTML = ""; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#overlay")) closeSheet(); });
 
 /* ---------- detail ---------- */
@@ -870,7 +942,7 @@ function openDetail(id) {
     $("#dCopy", body).onclick = () => copyText(recipeAsText(r), $("#dCopy", body));
     $("#dDel", body).onclick = () => {
       $("#dConfirm", body).innerHTML = `<div class="confirm"><span>Delete “${esc(r.title)}” for good?</span><button class="btn small danger" id="dYes">Delete recipe</button><button class="btn small" id="dNo">Keep it</button></div>`;
-      $("#dYes", body).onclick = () => { deleteRecipe(r.id); closeSheet(); toast("Recipe deleted"); };
+      $("#dYes", body).onclick = async () => { closeSheet(); if (await deleteRecipe(r.id)) toast("Recipe deleted"); };
       $("#dNo", body).onclick = () => $("#dConfirm", body).innerHTML = "";
     };
   };
@@ -941,7 +1013,7 @@ function openEditor(r, opts = {}) {
   }
   $("#eAddBook", sh).onclick = () => {
     const v = str($("#eNewBook", sh).value); if (!v) return;
-    if (!S.cookbooks.includes(v)) { const prevBooks = [...S.cookbooks]; S.cookbooks.push(v); saveCookbooks(prevBooks); }
+    addCookbooks([v]);
     const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.value = v; c.checked = true; l.append(c, document.createTextNode(v));
     $("#eBooks", sh).append(l); $("#eNewBook", sh).value = "";
   };
@@ -962,14 +1034,17 @@ function openEditor(r, opts = {}) {
     const out = collect();
     if (!str($("#eTitle", sh).value)) { $("#eStatus", sh).innerHTML = `<div class="status err">Give the recipe a title before saving.</div>`; $("#eTitle", sh).focus(); return; }
     const btn = $("#eSave", sh); btn.disabled = true; btn.textContent = "Saving…";
-    if (!(await saveRecipe(out))) {
+    S.busy = true;
+    let ok = false;
+    try { ok = await saveRecipe(out); } finally { S.busy = false; }
+    if (!ok) {
       if (!sh.isConnected) return;
       btn.disabled = false; btn.textContent = isNew ? "Save to recipe box" : "Save changes";
       $("#eStatus", sh).innerHTML = `<div class="status err">Couldn't save. Your edits are still here. Try again.</div>`;
       return;
     }
-    if (sh.isConnected) closeSheet();
-    toast(isNew ? "Saved to your recipe box" : "Changes saved"); openDetail(out.id);
+    toast(isNew ? "Saved to your recipe box" : "Changes saved");
+    if (sh.isConnected) { closeSheet(); openDetail(out.id); }
   };
   $("#eCancel", sh).onclick = closeSheet;
   const auto = $("#eAuto", sh);
@@ -1068,7 +1143,7 @@ function openImport() {
       const out = await sample.json(prompt, {signal: ctl.signal, ...(imgs ? {images: imgs} : {})});
       window.__abort = null;
       if (!out || out.found === false) { setStatus(esc(out?.reason ? "No recipe found: " + out.reason : "No recipe found in that content.") + (tab === "link" ? " If the recipe is in the comments, try the Paste or Screenshots tab." : ""), true); return; }
-      const r = normalizeRecipe({...out, v: undefined}, {sourceUrl: safeUrl(url), sourceType: url ? sourceTypeFor(url) : (imgs ? "social" : "web"), createdAt: Date.now()});
+      const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceUrl: safeUrl(url), sourceType: url ? sourceTypeFor(url) : (imgs ? "social" : "web"), createdAt: Date.now()});
       if (!r) { setStatus("Claude's answer couldn't be read as a recipe. Try again.", true); return; }
       openEditor(r, {isNew: true, title: "Check and save", banner: `<div class="status">Here's what Claude found. Fix anything that's off, then save.</div>`});
     } catch (e) { window.__abort = null; setStatus(esc(sampleErr(e)), e?.code !== "cancelled"); }
@@ -1172,7 +1247,7 @@ SOURCE RECIPES: ${JSON.stringify(src).slice(0, 80000)}
 Reply with only JSON in this shape (title should be a fresh name for the new dish):
 ${SCHEMA}`, {signal: ctl.signal, cache: false});
           window.__abort = null;
-          const r = normalizeRecipe(out && typeof out === "object" ? {...out, v: undefined} : null, {sourceType: "remix", remixOf: lineage, createdAt: Date.now()});
+          const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceType: "remix", remixOf: lineage, createdAt: Date.now()});
           if (!r) { status.innerHTML = `<div class="status err">Claude's answer couldn't be read as a recipe. Try again.</div>`; return; }
           S.tray.clear(); render();
           openEditor(r, {isNew: true, title: "Your remix", banner: `<div class="status">Claude's draft of your remix. Adjust anything, then save it as your own.</div>`});
@@ -1217,23 +1292,45 @@ render();
   if (!db) { S.loaded = true; render(); return; }
   S.dbOk = true;
   const timer = setTimeout(() => { if (!S.loaded) { S.loaded = true; $("#notice").innerHTML = `<div class="notice">Your recipes are taking a while to load. They'll appear here when the connection catches up.</div>`; renderGrid(); } }, 10000);
+  /* Reads every doc through the validators; unreadable or newer docs are kept aside (never deleted, never shown). */
+  const readAll = (kind, snap, norm) => {
+    const good = [], bad = [], all = new Set(), newer = new Set(), conf = new Map();
+    for (const d of snap.docs) {
+      const raw = d.data();
+      all.add(d.id);
+      if (raw && Number(raw.v) > FORMAT_VERSION) newer.add(d.id);
+      const rec = safeNormalize(norm, raw, d.id);
+      if (rec) {
+        good.push(rec);
+        conf.set(d.id, d.metadata?.hasPendingWrites ? (S.confirmed[kind].get(d.id) || rec) : rec);
+      } else bad.push({id: d.id, data: raw});
+    }
+    if (bad.length) console.warn(`[db] skipped ${bad.length} ${kind} doc(s) that couldn't be read (kept in storage)`);
+    S.allIds[kind] = all; S.newerIds[kind] = newer; S.unreadable[kind] = bad; S.confirmed[kind] = conf;
+    if (!snap.metadata.fromCache) S.ready[kind] = true;
+    return good;
+  };
+  const loadFailed = what => { S.loadErr = `Your ${what} couldn't be loaded, so changes and backups are paused. Reload the page to try again.`; S.ready.recipes = S.ready.grocery = S.ready.books = false; render(); };
   db.collection("recipes").onSnapshot(snap => {
-    const rs = snap.docs.map(d => normalizeRecipe({...d.data(), id: d.id}));
-    if (rs.includes(null)) console.warn("[db] skipped " + rs.filter(x => !x).length + " recipe(s) that couldn't be read (kept in storage)");
-    S.recipes = rs.filter(Boolean);
+    S.recipes = readAll("recipes", snap, (raw, id) => normalizeRecipe({...raw, id}));
     if (!snap.metadata.fromCache) { clearTimeout(timer); S.loaded = true; }
     else if (snap.size) S.loaded = true;
     render();
-  }, () => { clearTimeout(timer); S.loaded = true; S.dbOk = false; render(); });
+  }, () => { clearTimeout(timer); S.loaded = true; loadFailed("recipes"); });
   db.collection("grocery").onSnapshot(snap => {
-    const gs = snap.docs.map(d => normalizeGrocery(d.data(), d.id));
-    if (gs.includes(null)) console.warn("[db] skipped " + gs.filter(x => !x).length + " grocery item(s) that couldn't be read (kept in storage)");
-    S.grocery = gs.filter(Boolean);
+    S.grocery = readAll("grocery", snap, normalizeGrocery);
     const a = document.activeElement;
     if (S.filter.kind === "grocery" && a?.closest?.("#groceryView") && a.type === "text") { gPending = true; renderSide(); return; }
     render();
-  }, () => {});
-  db.doc("meta/cookbooks").onSnapshot(d => { S.cookbooks = d.exists ? arr(d.data().names).map(str).filter(Boolean) : []; renderSide(); }, () => {});
+  }, () => loadFailed("grocery list"));
+  db.doc("meta/cookbooks").onSnapshot(d => {
+    const data = d.exists ? d.data() : null;
+    S.booksLocked = !!data && Number(data.v) > FORMAT_VERSION;
+    S.confirmedBooks = data ? arr(data.names).filter(x => typeof x === "string").map(str).filter(Boolean) : [];
+    S.cookbooks = [...new Set([...S.confirmedBooks, ...S.pendingBooks])];
+    if (!d.metadata?.fromCache) S.ready.books = true;
+    renderSide();
+  }, () => loadFailed("cookbooks"));
 })();
 })();
 </script>
