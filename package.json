@@ -1,0 +1,14 @@
+{
+  "name": "my-recipe-book",
+  "private": true,
+  "description": "Clip & Cook: a recipe organizer that runs as a claude.ai artifact",
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-html.mjs && vitest run",
+    "test": "vitest",
+    "serve": "node scripts/serve.mjs"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}
