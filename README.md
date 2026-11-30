@@ -10,6 +10,7 @@
 - **Remix studio:** combine several recipes into a new one, either by blending them with Claude or by picking ingredients and steps by hand. Each remix links back to its sources.
 - **Cooking view:** scale ingredients (½×–3×), tick them off as you go, and copy the recipe as text.
 - **Grocery list:** add a recipe's ingredients (edited and scaled as you like), then mark each item as bought or still needed.
+- **Back up & restore:** save everything to one file, and restore it later without deleting anything.
 - Works on desktop and mobile, in light and dark mode.
 
 ## How it runs
@@ -24,3 +25,7 @@ The page uses the claude.ai artifact runtime (`window.claude.use(...)`):
 | `assets` | Uploading recipe photos |
 
 If you open the file outside claude.ai, it still loads, but nothing is saved and the Claude features are turned off.
+
+## Develop
+Install Node.js LTS, then run `npm ci`. `npm run check` is the gate; `npm run serve` runs the page locally (add
+`?fake=1` for a fake runtime). How the project is run: `CLAUDE.md`, `docs/STATUS.md` and `SOP and coding structure/`.

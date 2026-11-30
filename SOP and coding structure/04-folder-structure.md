@@ -6,7 +6,8 @@ package.json              dev scripts: check, test, serve (no runtime dependenci
 scripts/
   load-core.mjs           pulls <script id="core"> out of the HTML so Node can run it
   check-html.mjs          gate step: both page scripts parse, and no script loads from a non-allowlisted host
-  serve.mjs               tiny local static server for running the page (npm run serve)
+  serve.mjs               local server: wraps the page like claude.ai does; ?fake=1 adds the fake runtime
+  fake-claude.js          a behaving in-memory fake of the artifact runtime (db + downloads) with failure injection
 tests/
   core.test.mjs           tests for CCCore (Vitest)
   fixtures/               real-shaped data from earlier format versions

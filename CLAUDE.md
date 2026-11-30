@@ -22,10 +22,14 @@ One HTML file with vanilla JS and CSS and no runtime dependencies, running on th
 
 ## Commands
 Node is installed at `C:\Program Files\nodejs`. A shell started before the install may need it added to `PATH`.
-- `npm run check`: **the gate**. Both page scripts parse, script hosts are allowlisted, and all tests pass.
+- `npm run check`: **the gate**. Both page scripts parse, script hosts are allowlisted, the app imports every
+  `CCCore` helper it uses, and all tests pass.
 - `npm test`: tests in watch mode.
-- `npm run serve`: serves the folder at http://localhost:4173 to run the page locally. Without the claude.ai
-  runtime, nothing saves and the Claude features are off.
+- `npm run serve` (launch config `clip-and-cook`): http://localhost:4173 runs the page as claude.ai would. Add
+  `?fake=1` for a fake in-memory runtime with seeded data (`window.__fake.failWrites = true` makes every write fail).
+  Without `?fake=1` there's no runtime: nothing saves and the Claude features are off.
+- The app script has no automated tests. Data paths (save/undo, backup, restore) get checked by hand against
+  `?fake=1` before a release.
 
 ## Release and data
 - **Release means** republishing the artifact (same URL) from the branch's `clip-and-cook.html`, then merging the
