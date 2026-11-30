@@ -1,10 +1,13 @@
 # Status — 2026-11-30
 
 ## Now
-- **Live (what the owner uses):** artifact version 2, https://claude.ai/artifact/RXaa7WjbjhQhMGeeSq4vFT. It has import,
-  categories, remix and the grocery list. It has **no backup button yet**, and failed saves aren't undone.
-- **`main` on GitHub** = the live version 2 code.
-- **Branch `sop-setup` (pushed, not released):** the SOP adopted, plus the data-safety work:
+- **Live (what the owner uses):** artifact **version 3**, released 2026-11-30 on the owner's OK ("Yes, release it"):
+  https://claude.ai/artifact/RXaa7WjbjhQhMGeeSq4vFT. The stored capabilities now include `downloads`.
+- **`main` on GitHub** = the live version 3 code (fast-forwarded from `sop-setup`, which is kept on GitHub).
+- **Release check (done):** the live page serves the new code. The stored data is unchanged: 3 example recipes,
+  2 cookbooks, an empty grocery list. Every stored recipe (all written before `v` existed) runs through the shipped
+  `normalizeRecipe` with every field unchanged, and a backup made from them restores all 3 with none skipped.
+- **What version 3 added** (the SOP, plus the data-safety work):
   - Back up & restore: a JSON file saved via the `downloads` capability, with a copy-text fallback. Restore validates,
     refuses newer or damaged files, never deletes, and never writes over newer-format records.
   - Versioned records (`v: 1`). Every read is validated, and unreadable records are kept and included in backups.
@@ -25,7 +28,7 @@
   one is added, cookbooks are merged, and the file picker is disabled during the restore.
 - Phone width (375 px): no sideways scroll, and the sheets are full width. No console errors after the marker.
 
-## Not verified (needs the live artifact; owner checks after release)
+## Not verified yet (the owner's checks on the live app)
 1. Tap **Back up & restore → Save backup file**. You should get a save prompt for
    `clip-and-cook-backup-YYYY-MM-DD.json`. Open the file: your recipes should be in it.
 2. On your phone, open the app and tap **Back up** in the top row. Saving should work, or use **Copy backup text**.
@@ -34,12 +37,11 @@
 4. Favorite and unfavorite a recipe, add a grocery item, and check them off. These should behave as before.
 
 ## Next action
-**Release `sop-setup` on the owner's OK:**
-1. Republish the artifact from the branch's `clip-and-cook.html`, passing the full capabilities with `downloads`
-   added: `{db: {rules: [{path: "", read: "view", write: "owner"}]}, sample: {images: true}, mcp: {servers:
-   [{server: "host:claude_browser", tools: ["preview_start", "get_page_text"]}]}, assets: {}, downloads: true}`.
-2. Merge `sop-setup` into `main` (fast-forward) and push.
-3. Open the live page and check that the recipes load. Then the owner runs the checks above.
+- The owner runs the 4 checks above and reports anything off. Each one becomes a `fix/…` branch, test first.
+- No active work. Start new work on a branch cut from `main`.
+- When republishing, the stored capabilities are `{db: {rules: [{path: "", read: "view", write: "owner"}]}, sample:
+  {images: true}, mcp: {servers: [{server: "host:claude_browser", tools: ["preview_start", "get_page_text"]}]},
+  assets: {}, downloads: true}`. Leave `capabilities` out to keep them.
 
 ## Decisions
 - 2026-11-30: apply the friend's SOP at **Small + data safety** ("Yes, apply it").
