@@ -23,6 +23,7 @@ The page uses the claude.ai artifact runtime (`window.claude.use(...)`):
 | `sample` | Asking Claude to extract, categorize and remix recipes (text and screenshots) |
 | `mcp` → `host:claude_browser` | Opening a recipe link in the Claude desktop app's browser and reading the page |
 | `assets` | Uploading recipe photos |
+| `downloads` | Saving a backup file |
 
 If you open the file outside claude.ai, it still loads, but nothing is saved and the Claude features are turned off.
 
