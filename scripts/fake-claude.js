@@ -33,10 +33,21 @@
     })
   };
   const downloads = { async save({ filename, data }) { fake.saved.push({ filename, data }); return { status: "saved" }; } };
+  // Fake Claude: records each prompt in fake.prompts and answers with fake.sampleReply (set it from the console).
+  fake.prompts = []; fake.sampleReply = { title: "Fake reply" };
+  const sample = Object.assign(async prompt => { fake.prompts.push(prompt); await wait(); return { text: JSON.stringify(fake.sampleReply), truncated: false }; }, {
+    json: async prompt => { fake.prompts.push(prompt); await wait(); return JSON.parse(JSON.stringify(fake.sampleReply)); },
+    limits: async () => ({ maxPromptBytes: 262144 })
+  });
   // Seed: one readable recipe, one from a "newer" format, one damaged.
   store.set("recipes/seed-1", Object.freeze({ title: "Seed Soup", ingredients: [{ section: "", items: ["1 onion"] }], steps: ["Simmer"], cookbooks: ["Weeknight"], createdAt: 1 }));
   store.set("recipes/seed-newer", Object.freeze({ title: "From the future", v: 99, createdAt: 2 }));
   store.set("recipes/seed-bad", Object.freeze({ title: "Broken", ingredients: [null], remixOf: [null], createdAt: 3 }));
   store.set("meta/cookbooks", Object.freeze({ names: ["Weeknight", "Empty book"], v: 1 }));
-  window.claude = { use: async name => (name === "db" ? db : name === "downloads" ? downloads : null) };
+  store.set("recipes/seed-tart", Object.freeze({ title: "Lemon Tart", v: 1, createdAt: 4, course: "Dessert", tags: ["citrus"],
+    ingredients: [{ section: "Crust", items: ["200 g flour", "100 g butter"] }, { section: "Filling", items: ["3 lemons", "4 eggs"] }],
+    steps: ["Make the crust", "Bake blind 15 min", "Fill and bake 25 min"] }));
+  store.set("recipes/seed-pie", Object.freeze({ title: "Berry Pie", v: 1, createdAt: 5, course: "Dessert", tags: ["berries"],
+    ingredients: [{ section: "", items: ["300 g berries", "2 tbsp sugar"] }], steps: ["Toss the berries with sugar", "Bake 30 min"] }));
+  window.claude = { use: async name => ({ db, downloads, sample })[name] || null };
 })();
