@@ -14,8 +14,14 @@ artifact's database, which is **erased if the artifact is deleted**. Nothing els
    - Back up waits until every collection has loaded from the store, so a backup is never silently partial.
 2. **Validate every read** with `CCCore.normalizeRecipe` and `normalizeGrocery`. Bad or newer-version records are
    skipped and logged, not deleted. The app always opens.
-3. **Every write carries `v: 1`.** Records without `v` are version 0 (written before 2026-11-30) and read exactly like
-   `v: 1`. A test pins this.
+3. **Every write carries the format version `v`** (currently **2**). Version history:
+   - v0: no `v`, written before 2026-11-30.
+   - v1: added `v`.
+   - v2 (2026-11-30): added `myNote`, the owner's own note.
+   Older records read as the current version (a missing `myNote` reads as empty), and tests pin each step. Even an
+   additive field bumps the version, so an older copy of the app treats new records as "newer" and leaves them
+   alone, instead of rewriting them without the field. Backups are version 2, and version 1 files still restore.
+   On restore, a recipe whose backup copy has no note keeps the note it has now.
 4. **Optimistic writes roll back on failure** to the store's last confirmed copy (never a captured on-screen copy), and only
    if the screen still shows the value that failed; with a message that names the thing ("Couldn't save “Shakshuka”. Try
    again."). Success is never reported before the write resolves, and no failure is ever silently swallowed.

@@ -14,6 +14,15 @@
   - Not verified on the live app: Tidy with real Claude (it was checked against the fake). Owner check: put two
     recipes in the studio, take one section from each, tap **Tidy with Claude**, and the draft should contain only
     those parts.
+- **Branch `feat/my-note` (pushed, not released):** **My note**, the owner's own note on a recipe. It can be added
+  in the Import window (never sent to Claude), sits under the description in the editor and on the recipe page, and
+  search includes it. It's separate from Notes (the recipe's tips, often from Claude). Saved format goes to **v2**
+  (see doc 06, rule 3). Backups go to version 2, and version 1 files still restore. Independent review: nothing
+  serious. Its three findings are fixed: the format bump, notes kept on restore, and an emoji-safe 2,000-character
+  cap. Checked by hand against `?fake=1`: import with a note, edit an older recipe, heart, remix (starts without a
+  note), restore of an older backup (note kept), a v1 backup, and a note containing markup (shown as text).
+  - After release: reload any Clip & Cook tab left open on another device. Don't roll the artifact back below this
+    version without a plan, because older versions would leave v2 recipes out.
 - **Version 3 release check (done):** the live page serves the new code. The stored data is unchanged: 3 example recipes,
   2 cookbooks, an empty grocery list. Every stored recipe (all written before `v` existed) runs through the shipped
   `normalizeRecipe` with every field unchanged, and a backup made from them restores all 3 with none skipped.
