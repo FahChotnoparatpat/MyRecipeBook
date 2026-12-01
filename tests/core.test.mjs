@@ -132,7 +132,8 @@ describe("backup and restore", () => {
 
 describe("review fixes (2026-11-30)", () => {
   it("v0 record round-trips every field (whole object, minus the new `v`)", () => {
-    const { v, ...rest } = C.normalizeRecipe(v0());
+    const { v, myNote, ...rest } = C.normalizeRecipe(v0());
+    expect(myNote).toBe("");   // older records have no note: it reads as empty
     expect(rest).toEqual(v0());
   });
   it("never throws on malformed nested entries; skips them", () => {
@@ -170,5 +171,21 @@ describe("review fixes (2026-11-30)", () => {
     expect(r.favorite).toBe(false);
     expect(r.title).toBe("Soup");
     expect(C.cleanClaudeRecipe("nope")).toBeNull();
+  });
+});
+
+describe("My note (owner's own note on a recipe)", () => {
+  it("is kept on read, trimmed, and capped at 2,000 characters", () => {
+    expect(C.normalizeRecipe({ title: "x", myNote: "  Try with oat milk  " }).myNote).toBe("Try with oat milk");
+    expect(C.normalizeRecipe({ title: "x", myNote: "a".repeat(5000) }).myNote.length).toBe(2000);
+    expect(C.normalizeRecipe({ title: "x", myNote: { evil: 1 } }).myNote).toBe("");
+  });
+  it("survives a backup and restore", () => {
+    const r = C.normalizeRecipe({ id: "n1", title: "x", myNote: "Saw it on a reel" });
+    const back = C.parseBackup(JSON.stringify(C.makeBackup({ recipes: [r] })));
+    expect(back.recipes[0].myNote).toBe("Saw it on a reel");
+  });
+  it("can't be written by Claude", () => {
+    expect(C.cleanClaudeRecipe({ title: "x", myNote: "Claude's words" }).myNote).toBeUndefined();
   });
 });

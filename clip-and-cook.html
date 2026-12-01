@@ -137,6 +137,8 @@ ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; display: f
 ol.steps li { counter-increment: s; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; }
 ol.steps li::before { content: counter(s); font-family: var(--f-mono); font-weight: 500; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-size: 13px; }
 .notes { background: var(--surface); border-left: 3px solid var(--saffron); padding: 10px 14px; border-radius: 0 10px 10px 0; white-space: pre-wrap; }
+.mynote { background: var(--saffron-soft); border-left: 3px solid var(--saffron); padding: 8px 12px; border-radius: 0 10px 10px 0; white-space: pre-wrap; font-size: 14px; }
+.mynote b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); }
 .lineage { font-size: 13.5px; color: var(--ink-2); }
 .lineage a, .link { color: var(--accent); }
 
@@ -286,7 +288,7 @@ const validId = id => typeof id === "string" && /^[A-Za-z0-9_\-.~:@+]{1,200}$/.t
 /* A recipe as Claude returned it: drop anything Claude must not decide (identity, version, flags). */
 function cleanClaudeRecipe(o) {
   if (!isRecord(o)) return null;
-  const { id, v, ...rest } = o;
+  const { id, v, myNote, ...rest } = o;
   return { ...rest, example: false, favorite: false };
 }
 /* Returns null for anything that isn't a record, or a record from a newer format (skip it; never overwrite it). */
@@ -312,6 +314,7 @@ function normalizeRecipe(o, extra = {}) {
     ingredients: merged,
     steps: arr(o.steps).map(s => textOnly(s).replace(/^\s*(step\s*)?\d+[.):]\s*/i, "")).filter(Boolean),
     notes: str(o.notes),
+    myNote: textOnly(o.myNote).slice(0, 2000),   // the owner's own note; Claude never writes it
     course,
     cuisine: str(o.cuisine),
     tags: [...new Set(arr(o.tags).map(t => textOnly(t).toLowerCase()).filter(Boolean))].slice(0, 12),
@@ -496,7 +499,7 @@ function filtered() {
     if (f.kind === "cookbook" && !r.cookbooks.includes(f.value)) return false;
     if (f.kind === "source" && r.sourceType !== f.value) return false;
     if (q) {
-      const hay = [r.title, r.description, r.cuisine, r.course, r.author, hostOf(r.sourceUrl), ...r.tags, ...r.cookbooks, ...r.ingredients.flatMap(g => g.items)].join(" ").toLowerCase();
+      const hay = [r.title, r.description, r.myNote, r.cuisine, r.course, r.author, hostOf(r.sourceUrl), ...r.tags, ...r.cookbooks, ...r.ingredients.flatMap(g => g.items)].join(" ").toLowerCase();
       if (!q.split(/\s+/).every(w => hay.includes(w))) return false;
     }
     return true;
@@ -953,6 +956,7 @@ function openDetail(id) {
           <span class="src src-${esc(r.sourceType)}">${esc(SRC_LABEL[r.sourceType])}${src ? " · " + esc(hostOf(src)) : ""}</span>
           <h2>${esc(r.title)}</h2>
           ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ""}
+          ${r.myNote ? `<div class="mynote"><b>My note</b>${esc(r.myNote)}</div>` : ""}
           ${r.author || src ? `<div class="lineage">${r.author ? "By " + esc(r.author) : ""}${r.author && src ? " · " : ""}${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">View original ↗</a>` : ""}</div>` : ""}
           ${r.remixOf.length ? `<div class="lineage">Remixed from ${r.remixOf.map(x => S.recipes.some(y => y.id === x.id) ? `<a href="#" class="link" data-open="${esc(x.id)}">${esc(x.title)}</a>` : esc(x.title)).join(", ")}</div>` : ""}
           <div class="chips">${r.example ? `<span class="chip ex">Example</span>` : ""}${r.course ? `<span class="chip course">${esc(r.course)}</span>` : ""}${r.cuisine ? `<span class="chip">${esc(r.cuisine)}</span>` : ""}${r.tags.map(x => `<span class="chip">${esc(x)}</span>`).join("")}${r.cookbooks.map(x => `<span class="chip">📁 ${esc(x)}</span>`).join("")}</div>
@@ -1024,6 +1028,7 @@ function openEditor(r, opts = {}) {
     <div class="form-grid">
       <label class="field wide"><span>Title</span><input id="eTitle" type="text" value="${esc(r.title === "Untitled recipe" && isNew && !opts.title ? "" : r.title)}" placeholder="Grandma's lemon cake"></label>
       <label class="field wide"><span>Short description</span><input id="eDesc" type="text" value="${esc(r.description)}"></label>
+      <label class="field wide"><span>My note</span><textarea id="eMyNote" maxlength="2000" style="min-height:60px" placeholder="Just for you: why you saved it, what to try, who liked it">${esc(r.myNote)}</textarea></label>
       <label class="field"><span>Prep (min)</span><input id="ePrep" type="number" min="0" value="${r.prepTime ?? ""}"></label>
       <label class="field"><span>Cook (min)</span><input id="eCook" type="number" min="0" value="${r.cookTime ?? ""}"></label>
       <label class="field"><span>Makes</span><input id="eServ" type="text" value="${esc(r.servings)}" placeholder="4 servings"></label>
@@ -1063,7 +1068,7 @@ function openEditor(r, opts = {}) {
   };
   const collect = () => normalizeRecipe({
     ...r,
-    title: $("#eTitle", sh).value, description: $("#eDesc", sh).value,
+    title: $("#eTitle", sh).value, description: $("#eDesc", sh).value, myNote: $("#eMyNote", sh).value,
     prepTime: $("#ePrep", sh).value, cookTime: $("#eCook", sh).value,
     totalTime: (num($("#ePrep", sh).value) || 0) + (num($("#eCook", sh).value) || 0) || r.totalTime,
     servings: $("#eServ", sh).value,
@@ -1152,6 +1157,9 @@ function openImport() {
       <button data-tab="shot">Screenshots</button>
     </div>
     <div id="iPane"></div>
+    <label class="field"><span>My note (optional)</span>
+      <textarea id="iNote" maxlength="2000" style="min-height:56px" placeholder="A quick note for yourself, e.g. “Mom's favorite” or “try with less sugar”"></textarea>
+      <small>Saved with the recipe and shown at the top of it. Claude doesn't see or change it.</small></label>
     <div id="iStatus"></div>`);
   const pane = $("#iPane", sh), status = $("#iStatus", sh);
   const setStatus = (html, err) => status.innerHTML = html ? `<div class="status${err ? " err" : ""}">${html}</div>` : "";
@@ -1187,7 +1195,8 @@ function openImport() {
       const out = await sample.json(prompt, {signal: ctl.signal, ...(imgs ? {images: imgs} : {})});
       window.__abort = null;
       if (!out || out.found === false) { setStatus(esc(out?.reason ? "No recipe found: " + out.reason : "No recipe found in that content.") + (tab === "link" ? " If the recipe is in the comments, try the Paste or Screenshots tab." : ""), true); return; }
-      const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceUrl: safeUrl(url), sourceType: url ? sourceTypeFor(url) : (imgs ? "social" : "web"), createdAt: Date.now()});
+      const cleaned = cleanClaudeRecipe(out);   // null when Claude's answer isn't a recipe: don't turn a bare note into one
+      const r = cleaned && normalizeRecipe({...cleaned, myNote: $("#iNote", sh)?.value || ""}, {sourceUrl: safeUrl(url), sourceType: url ? sourceTypeFor(url) : (imgs ? "social" : "web"), createdAt: Date.now()});
       if (!r) { setStatus("Claude's answer couldn't be read as a recipe. Try again.", true); return; }
       openEditor(r, {isNew: true, title: "Check and save", banner: `<div class="status">Here's what Claude found. Fix anything that's off, then save.</div>`});
     } catch (e) { window.__abort = null; setStatus(esc(sampleErr(e)), e?.code !== "cancelled"); }
