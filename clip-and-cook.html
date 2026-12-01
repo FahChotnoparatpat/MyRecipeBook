@@ -258,8 +258,8 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 /* Pure logic only: no DOM, no window.claude. Tests load this exact script (scripts/load-core.mjs). */
 (function (root) {
 "use strict";
-const FORMAT_VERSION = 1;   // the `v` written on every stored record
-const BACKUP_VERSION = 1;   // the `version` of a backup file
+const FORMAT_VERSION = 2;   // the `v` written on every stored record. 2 = adds myNote (v0/v1 read it as empty)
+const BACKUP_VERSION = 2;   // the `version` of a backup file. Versions 1 and 2 both restore
 const COURSES = ["Breakfast","Lunch","Dinner","Appetizer","Soup","Salad","Side","Sauce","Baking","Dessert","Snack","Drink"];
 const COURSE_HUE = {Breakfast:42,Lunch:95,Dinner:150,Appetizer:20,Soup:30,Salad:110,Side:70,Sauce:5,Baking:35,Dessert:330,Snack:55,Drink:200};
 const SRC_LABEL = {web:"Website", substack:"Substack", social:"Social", manual:"My recipe", remix:"Remix"};
@@ -314,7 +314,7 @@ function normalizeRecipe(o, extra = {}) {
     ingredients: merged,
     steps: arr(o.steps).map(s => textOnly(s).replace(/^\s*(step\s*)?\d+[.):]\s*/i, "")).filter(Boolean),
     notes: str(o.notes),
-    myNote: textOnly(o.myNote).slice(0, 2000),   // the owner's own note; Claude never writes it
+    myNote: Array.from(textOnly(o.myNote)).slice(0, 2000).join(""),   // the owner's own note; Claude never writes it
     course,
     cuisine: str(o.cuisine),
     tags: [...new Set(arr(o.tags).map(t => textOnly(t).toLowerCase()).filter(Boolean))].slice(0, 12),
@@ -335,6 +335,11 @@ function normalizeGrocery(o, id) {
   if (!text) return null;
   return { id: gid, text, bought: !!o.bought, boughtAt: Number(o.boughtAt) || 0,
     recipeId: str(o.recipeId), recipeTitle: str(o.recipeTitle), createdAt: Number(o.createdAt) || 0, v: FORMAT_VERSION };
+}
+
+/* Restore: when the backup's copy of a recipe has no note but the one in the box does, keep the note (it can't be rebuilt). */
+function keepCurrentNote(incoming, current) {
+  return !incoming.myNote && current && current.myNote ? {...incoming, myNote: current.myNote} : incoming;
 }
 
 /* ---------- backup ---------- */
@@ -460,7 +465,7 @@ function textToIng(t) {
 root.CCCore = Object.freeze({
   FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL,
   esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf,
-  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, validId, MAX_BACKUP_BYTES, combinePicks,
+  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, validId, MAX_BACKUP_BYTES, combinePicks, keepCurrentNote,
   toNum, fmtNum, splitQty, ingToText, textToIng
 });
 })(typeof window !== "undefined" ? window : globalThis);
@@ -469,7 +474,7 @@ root.CCCore = Object.freeze({
 <script>
 (() => {
 "use strict";
-const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, MAX_BACKUP_BYTES, combinePicks, splitQty, ingToText, textToIng } = window.CCCore;
+const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, MAX_BACKUP_BYTES, combinePicks, keepCurrentNote, splitQty, ingToText, textToIng } = window.CCCore;
 
 const S = {
   recipes: [], cookbooks: [], grocery: [], loaded: false,
@@ -911,7 +916,8 @@ function openBackupSheet() {
       progress();
       for (const [col, items] of [["recipes", b.recipes], ["grocery", b.grocery]]) {
         for (const item of items) {
-          try { const { id, ...body } = item; await db.collection(col).doc(id).set(body); done++; }
+          const rec = col === "recipes" ? keepCurrentNote(item, S.recipes.find(x => x.id === item.id)) : item;
+          try { const { id, ...body } = rec; await db.collection(col).doc(id).set(body); done++; }
           catch { failed++; }
           progress();
         }

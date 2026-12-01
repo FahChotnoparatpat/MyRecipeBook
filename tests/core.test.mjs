@@ -189,3 +189,34 @@ describe("My note (owner's own note on a recipe)", () => {
     expect(C.cleanClaudeRecipe({ title: "x", myNote: "Claude's words" }).myNote).toBeUndefined();
   });
 });
+
+describe("format version 2 (My note) — review fixes", () => {
+  it("is format 2, and a v1 record (no note) reads with an empty note and is stamped v2", () => {
+    expect(C.FORMAT_VERSION).toBe(2);
+    const r = C.normalizeRecipe({ id: "old", title: "Soup", v: 1, steps: ["Simmer"] });
+    expect(r.v).toBe(2);
+    expect(r.myNote).toBe("");
+    expect(Array.from(r.steps)).toEqual(["Simmer"]);
+  });
+  it("backups are version 2, and version 1 backups still restore", () => {
+    expect(C.BACKUP_VERSION).toBe(2);
+    const v1File = JSON.stringify({ app: "clip-and-cook", version: 1, exportedAt: "2026-11-30T00:00:00.000Z",
+      recipes: [{ id: "a", title: "Old", v: 1 }], cookbooks: ["Weeknight"], grocery: [{ id: "g1", text: "milk", v: 1 }] });
+    const b = C.parseBackup(v1File);
+    expect(b.ok).toBe(true);
+    expect(b.recipes[0].v).toBe(2);
+    expect(b.grocery.length).toBe(1);
+  });
+  it("the 2,000-character cap never splits an emoji", () => {
+    const n = C.normalizeRecipe({ title: "x", myNote: "a".repeat(1999) + "😀" + "b" }).myNote;
+    expect(n.endsWith("😀")).toBe(true);
+    expect(/[\uD800-\uDBFF]$/.test(n)).toBe(false);
+  });
+  it("restoring an older copy keeps a note added since", () => {
+    const backup = C.normalizeRecipe({ id: "a", title: "Tart" });
+    const current = C.normalizeRecipe({ id: "a", title: "Tart", myNote: "Added Tuesday" });
+    expect(C.keepCurrentNote(backup, current).myNote).toBe("Added Tuesday");
+    expect(C.keepCurrentNote({ ...backup, myNote: "From the backup" }, current).myNote).toBe("From the backup");
+    expect(C.keepCurrentNote(backup, null).myNote).toBe("");
+  });
+});
