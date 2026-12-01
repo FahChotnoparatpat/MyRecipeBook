@@ -1,10 +1,20 @@
 # Status — 2026-11-30
 
 ## Now
-- **Live (what the owner uses):** artifact **version 3**, released 2026-11-30 on the owner's OK ("Yes, release it"):
-  https://claude.ai/artifact/RXaa7WjbjhQhMGeeSq4vFT. The stored capabilities now include `downloads`.
-- **`main` on GitHub** = the live version 3 code (fast-forwarded from `sop-setup`, which is kept on GitHub).
-- **Release check (done):** the live page serves the new code. The stored data is unchanged: 3 example recipes,
+- **Live (what the owner uses):** artifact **version 4**, released 2026-11-30 on the owner's fresh OK ("Yes, release
+  it", given after the review fixes): https://claude.ai/artifact/RXaa7WjbjhQhMGeeSq4vFT. Capabilities are unchanged
+  from version 3.
+- **`main` on GitHub** = the live version 4 code (fast-forwarded from `feat/remix-builder`; `sop-setup` is also kept).
+- **Version 4 (remix builder):** in Remix studio → Pick parts, a section checkbox takes a whole section (or all
+  steps), and single lines still work. Recipes can be searched, added and removed in the studio, which opens from the
+  sidebar or phone row. An optional **Tidy with Claude** button uses only the picked parts, and its draft opens in the
+  editor. One Claude request runs at a time, and the studio is paused while it runs. Logic: `combinePicks` (core,
+  tested). An independent review found 1 medium and 3 low issues, all fixed.
+  - Owner's choices: whole sections, add-in-studio, and Tidy as an optional button. No live preview or reordering.
+  - Not verified on the live app: Tidy with real Claude (it was checked against the fake). Owner check: put two
+    recipes in the studio, take one section from each, tap **Tidy with Claude**, and the draft should contain only
+    those parts.
+- **Version 3 release check (done):** the live page serves the new code. The stored data is unchanged: 3 example recipes,
   2 cookbooks, an empty grocery list. Every stored recipe (all written before `v` existed) runs through the shipped
   `normalizeRecipe` with every field unchanged, and a backup made from them restores all 3 with none skipped.
 - **What version 3 added** (the SOP, plus the data-safety work):
