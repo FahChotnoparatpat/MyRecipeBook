@@ -38,3 +38,28 @@ describe("combinePicks", () => {
     expect(out.steps).toEqual(["Bake blind"]);
   });
 });
+
+describe("combinePicks — review fixes", () => {
+  const P1 = { id: "p1", title: "Pancakes", ingredients: [{ section: "", items: ["1 cup flour"] }], steps: ["Mix"] };
+  const P2 = { id: "p2", title: "Pancakes", ingredients: [{ section: "", items: ["2 eggs"] }], steps: ["Fry"] };
+  it("keeps two recipes with the same title in separate sections", () => {
+    const out = plain(C.combinePicks([P1, P2], [{ r: 0, k: "i", g: 0, i: 0 }, { r: 1, k: "i", g: 0, i: 0 }]));
+    expect(out.ingredients.length).toBe(2);
+    expect(out.ingredients[0].items).toEqual(["1 cup flour"]);
+    expect(out.ingredients[1].items).toEqual(["2 eggs"]);
+    expect(out.ingredients[0].section).not.toBe(out.ingredients[1].section);
+  });
+  it("regroups a section picked in two separate runs and keeps the pick order", () => {
+    const out = plain(C.combinePicks([A, B], [
+      { r: 0, k: "i", g: 0, i: 1 }, { r: 1, k: "i", g: 0, i: 0 }, { r: 0, k: "i", g: 0, i: 0 },
+      { r: 0, k: "s", i: 2 }, { r: 0, k: "s", i: 0 }]));
+    expect(out.ingredients).toEqual([
+      { section: "Crust (Lemon Tart)", items: ["100 g butter", "200 g flour"] },
+      { section: "Berry Pie", items: ["300 g berries"] }]);
+    expect(out.steps).toEqual(["Fill and bake", "Make crust"]);
+  });
+  it("lists used recipes in studio order even when B was picked first", () => {
+    const out = plain(C.combinePicks([A, B], [{ r: 1, k: "s", i: 0 }, { r: 0, k: "s", i: 0 }]));
+    expect(out.used.map(u => u.id)).toEqual(["a", "b"]);
+  });
+});

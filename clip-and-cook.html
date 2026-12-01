@@ -390,14 +390,19 @@ function combinePicks(sources, picks) {
     } else continue;
     seen.add(key); valid.push(p); contrib.add(p.r);
   }
-  const ingSources = new Set(valid.filter(p => p.k === "i").map(p => p.r));
+  const ingSources = new Set(valid.filter(p => p.k === "i").map(p => p.r)), groups = new Map();
   for (const p of valid) {
     const src = sources[p.r];
     if (p.k === "s") { steps.push(src.steps[p.i]); continue; }
     const g = src.ingredients[p.g], title = str(src.title) || "Recipe";
-    const sec = ingSources.size > 1 ? (str(g.section) ? str(g.section) + " (" + title + ")" : title) : str(g.section);
-    let grp = ing.find(x => x.section === sec);
-    if (!grp) ing.push(grp = {section: sec, items: []});
+    const gkey = p.r + "|" + str(g.section);   // one group per recipe + section name, even when two recipes share a title
+    let grp = groups.get(gkey);
+    if (!grp) {
+      const base = ingSources.size > 1 ? (str(g.section) ? str(g.section) + " (" + title + ")" : title) : str(g.section);
+      let label = base, n = 2;
+      while (ing.some(x => x.section === label)) label = base + " #" + n++;
+      groups.set(gkey, grp = {section: label, items: []}); ing.push(grp);
+    }
     grp.items.push(g.items[p.i]);
   }
   const used = sources.map((s, i) => contrib.has(i) ? {id: str(s.id), title: str(s.title)} : null).filter(Boolean);
@@ -1252,6 +1257,8 @@ function openImport() {
 function openRemix() {
   const picked = [...S.tray].map(id => S.recipes.find(r => r.id === id)).filter(Boolean);
   let mode = "hand";
+  let busy = null;            // the one Claude request in flight (an AbortController); the studio is frozen while it runs
+  const BUSY_MSG = "Claude is still working on your remix. Wait for it, or press Stop.";
   const chosen = new Set();   // "i|<recipe id>|<section>|<line>" and "s|<recipe id>|<step>": survive adding/removing recipes
   const keyI = (id, g, i) => "i|" + id + "|" + g + "|" + i, keyS = (id, i) => "s|" + id + "|" + i;
   const sh = sheet("Remix studio", `
@@ -1266,7 +1273,12 @@ function openRemix() {
     <div id="rPane"></div><div id="rStatus"></div>`);
   const pane = $("#rPane", sh), status = $("#rStatus", sh), addBox = $("#rAdd", sh);
   const setStatus = (html, err) => status.innerHTML = html ? `<div class="status${err ? " err" : ""}">${html}</div>` : "";
-  const syncTray = () => { S.tray = new Set(picked.map(r => r.id)); render(); };
+  const dropKeys = id => [...chosen].forEach(k => { if (k.split("|")[1] === id) chosen.delete(k); });
+  const syncTray = () => {
+    // A recipe deleted elsewhere (another device) leaves the studio, with its picks.
+    for (let i = picked.length - 1; i >= 0; i--) if (!S.recipes.some(r => r.id === picked[i].id)) { dropKeys(picked[i].id); picked.splice(i, 1); }
+    S.tray = new Set(picked.map(r => r.id)); render();
+  };
 
   /* --- which recipes are in the studio --- */
   const drawSources = () => {
@@ -1282,12 +1294,13 @@ function openRemix() {
   };
   sh.addEventListener("click", e => {
     const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
+    if ((add || rm) && busy) { toast(BUSY_MSG); return; }
     if (add) {
       const r = S.recipes.find(x => x.id === add.dataset.add);
       if (r && !picked.some(p => p.id === r.id)) { picked.push(r); syncTray(); addBox.value = ""; drawSources(); draw(); }
     } else if (rm) {
       const id = rm.dataset.rm, i = picked.findIndex(p => p.id === id);
-      if (i >= 0) { picked.splice(i, 1); [...chosen].forEach(k => { if (k.split("|")[1] === id) chosen.delete(k); }); syncTray(); drawSources(); draw(); }
+      if (i >= 0) { picked.splice(i, 1); dropKeys(id); syncTray(); drawSources(); draw(); }
     }
   });
   addBox.addEventListener("input", drawSources);
@@ -1323,16 +1336,19 @@ function openRemix() {
   const lineageNote = used => "Built from: " + used.map(u => u.title).join(", ");
   const openDraft = (r, banner) => { S.tray.clear(); render(); openEditor(r, {isNew: true, title: "Your remix", banner: `<div class="status">${banner}</div>`}); };
   const runClaude = async (label, prompt, used) => {
-    const ctl = new AbortController(); window.__abort = ctl;
+    if (busy) { toast(BUSY_MSG); return null; }
+    const ctl = busy = new AbortController(); window.__abort = ctl;
+    const done = () => { if (busy === ctl) busy = null; if (window.__abort === ctl) window.__abort = null; };
     setStatus(`<div class="spinner"></div><span>${label}</span><span style="flex:1"></span><button class="btn small" id="rStop">Stop</button>`);
     $("#rStop", sh).onclick = () => ctl.abort();
     try {
       const out = await sample.json(prompt, {signal: ctl.signal, cache: false});
-      window.__abort = null;
+      done();
+      if (ctl.signal.aborted) { if (sh.isConnected) setStatus("Stopped. Nothing was changed."); return null; }
       const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceType: "remix", remixOf: used, createdAt: Date.now()});
       if (!r) { setStatus("Claude's answer couldn't be read as a recipe. Try again.", true); return null; }
       return r;
-    } catch (e) { window.__abort = null; setStatus(esc(sampleErr(e)), e?.code !== "cancelled"); return null; }
+    } catch (e) { done(); if (sh.isConnected) setStatus(esc(sampleErr(e)), e?.code !== "cancelled"); return null; }
   };
 
   const draw = () => {
@@ -1382,6 +1398,7 @@ ${SCHEMA}`, used);
       return res;
     };
     $("#rBuild", sh).onclick = () => {
+      if (busy) { toast(BUSY_MSG); return; }
       const res = picksOrError(); if (!res) return;
       const main = picked.find(p => p.id === res.used[0].id) || picked[0];
       const usedRecipes = picked.filter(p => res.used.some(u => u.id === p.id));
@@ -1414,7 +1431,7 @@ ${SCHEMA}`, res.used);
       if (r && sh.isConnected) openDraft(r, "Claude tidied your picks. Compare it with what you picked, change anything, then save.");
     };
   };
-  sh.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+  sh.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { if (busy) { toast(BUSY_MSG); return; } mode = b.dataset.m; draw(); });
   drawSources();
   draw();
 }
