@@ -171,6 +171,9 @@ textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
 .src-block h4 { margin: 0; font-family: var(--f-display); font-size: 16px; }
 .pickrow { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; padding: 3px 0; cursor: pointer; }
 .pickrow input { margin-top: 4px; accent-color: var(--saffron); }
+.pick-sec { font-weight: 600; margin-top: 6px; }
+.pick-line { padding-left: 26px; }
+.rm-x { border: 0; background: none; cursor: pointer; color: inherit; padding: 0 0 0 4px; font-size: 12px; }
 .sub-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); margin-top: 6px; }
 
 /* grocery */
@@ -366,6 +369,41 @@ function parseBackup(text) {
   return { ok: true, recipes, grocery, cookbooks, skipped, exportedAt: at };
 }
 
+/* ---------- remix: combine picked parts ---------- */
+/* Builds a new recipe's parts from picks over source recipes, keeping the picks' order.
+   picks: {r: source index, k: "i", g: section index, i: line index} or {r, k: "s", i: step index}.
+   When more than one source gives ingredients, each section is labelled with its recipe. Bad or repeated picks are ignored. */
+function combinePicks(sources, picks) {
+  sources = arr(sources);
+  const seen = new Set(), ing = [], steps = [], contrib = new Set(), valid = [];
+  for (const p of arr(picks)) {
+    if (!isRecord(p)) continue;
+    const src = sources[p.r];
+    if (!isRecord(src)) continue;
+    const key = [p.r, p.k, p.g, p.i].join(":");
+    if (seen.has(key)) continue;
+    if (p.k === "i") {
+      const g = arr(src.ingredients)[p.g];
+      if (!isRecord(g) || typeof arr(g.items)[p.i] !== "string") continue;
+    } else if (p.k === "s") {
+      if (typeof arr(src.steps)[p.i] !== "string") continue;
+    } else continue;
+    seen.add(key); valid.push(p); contrib.add(p.r);
+  }
+  const ingSources = new Set(valid.filter(p => p.k === "i").map(p => p.r));
+  for (const p of valid) {
+    const src = sources[p.r];
+    if (p.k === "s") { steps.push(src.steps[p.i]); continue; }
+    const g = src.ingredients[p.g], title = str(src.title) || "Recipe";
+    const sec = ingSources.size > 1 ? (str(g.section) ? str(g.section) + " (" + title + ")" : title) : str(g.section);
+    let grp = ing.find(x => x.section === sec);
+    if (!grp) ing.push(grp = {section: sec, items: []});
+    grp.items.push(g.items[p.i]);
+  }
+  const used = sources.map((s, i) => contrib.has(i) ? {id: str(s.id), title: str(s.title)} : null).filter(Boolean);
+  return {ingredients: ing, steps, used};
+}
+
 /* ---------- quantity scaling ---------- */
 const GLYPH = {"½":.5,"⅓":1/3,"⅔":2/3,"¼":.25,"¾":.75,"⅛":.125,"⅜":.375,"⅝":.625,"⅞":.875};
 const NUMPAT = "(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+\\s*[½⅓⅔¼¾⅛⅜⅝⅞]|\\d*\\.\\d+|\\d+|[½⅓⅔¼¾⅛⅜⅝⅞])";
@@ -414,7 +452,7 @@ function textToIng(t) {
 root.CCCore = Object.freeze({
   FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL,
   esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf,
-  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, validId, MAX_BACKUP_BYTES,
+  normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, validId, MAX_BACKUP_BYTES, combinePicks,
   toNum, fmtNum, splitQty, ingToText, textToIng
 });
 })(typeof window !== "undefined" ? window : globalThis);
@@ -423,7 +461,7 @@ root.CCCore = Object.freeze({
 <script>
 (() => {
 "use strict";
-const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, MAX_BACKUP_BYTES, splitQty, ingToText, textToIng } = window.CCCore;
+const { FORMAT_VERSION, BACKUP_VERSION, COURSES, COURSE_HUE, SRC_LABEL, esc, safeUrl, safeImg, uid, arr, str, num, fmtMin, totalMin, sourceTypeFor, hostOf, normalizeRecipe, normalizeGrocery, makeBackup, parseBackup, cleanClaudeRecipe, safeNormalize, MAX_BACKUP_BYTES, combinePicks, splitQty, ingToText, textToIng } = window.CCCore;
 
 const S = {
   recipes: [], cookbooks: [], grocery: [], loaded: false,
@@ -549,7 +587,7 @@ function renderSide() {
   const n = navItems();
   $("#side").innerHTML = `
     <div class="brand"><div class="brand-mark">C</div><h1>Clip &amp; Cook</h1></div>
-    <div class="nav-group">${n.main.map(navBtn).join("")}</div>
+    <div class="nav-group">${n.main.map(navBtn).join("")}<button class="nav-item" id="rsOpen"><span>Remix studio</span><span class="n">${S.tray.size || ""}</span></button></div>
     <div class="nav-group"><div class="nav-label">Cookbooks <button id="addCb" title="New cookbook" aria-label="New cookbook">+</button></div>
       <div id="cbForm" hidden class="new-cb"><input id="cbName" type="text" placeholder="e.g. Weeknight"><button class="btn small primary" id="cbSave">Add</button></div>
       ${n.books.length ? n.books.map(navBtn).join("") : `<div class="help" style="padding:0 10px">Group recipes into cookbooks like “Weeknight” or “Holiday baking”.</div>`}</div>
@@ -560,12 +598,13 @@ function renderSide() {
       <div class="help" style="padding:0 10px">${esc(lastBackupText())}</div></div>`;
   const all = [...n.main, ...n.books, ...n.courses];
   $("#mobileNav").innerHTML = `<div class="mobile-brand"><div class="brand-mark">C</div><h1 style="font-size:20px">Clip &amp; Cook</h1></div>
-    <div class="hscroll">${all.map(navBtn).join("")}<button class="nav-item" id="addCbM">+ Cookbook</button><button class="nav-item" id="bkOpenM">Back up</button></div>`;
+    <div class="hscroll">${all.map(navBtn).join("")}<button class="nav-item" id="addCbM">+ Cookbook</button><button class="nav-item" id="rsOpenM">Remix studio</button><button class="nav-item" id="bkOpenM">Back up</button></div>`;
   $("#addCb").onclick = () => { $("#cbForm").hidden = !$("#cbForm").hidden; $("#cbName").focus(); };
   const add = () => { const v = str($("#cbName").value); if (!v) return; addCookbooks([v]); S.filter = {kind: "cookbook", value: v}; render(); };
   $("#cbSave").onclick = add; $("#cbName").onkeydown = e => { if (e.key === "Enter") add(); };
   $("#addCbM").onclick = () => openCookbookSheet();
   $("#bkOpen").onclick = openBackupSheet; $("#bkOpenM").onclick = openBackupSheet;
+  $("#rsOpen").onclick = openRemix; $("#rsOpenM").onclick = openRemix;
 }
 function openCookbookSheet() {
   const sh = sheet("New cookbook", `<label class="field"><span>Name</span><input id="cbNameM" type="text" placeholder="e.g. Weeknight"></label><div class="row"><button class="btn primary" id="cbSaveM">Create cookbook</button></div>`);
@@ -1212,32 +1251,106 @@ function openImport() {
 /* ---------- remix studio ---------- */
 function openRemix() {
   const picked = [...S.tray].map(id => S.recipes.find(r => r.id === id)).filter(Boolean);
-  if (!picked.length) return;
-  let mode = sample ? "blend" : "hand";
+  let mode = "hand";
+  const chosen = new Set();   // "i|<recipe id>|<section>|<line>" and "s|<recipe id>|<step>": survive adding/removing recipes
+  const keyI = (id, g, i) => "i|" + id + "|" + g + "|" + i, keyS = (id, i) => "s|" + id + "|" + i;
   const sh = sheet("Remix studio", `
-    <p class="help">Combine ${picked.length === 1 ? "this recipe" : "these " + picked.length + " recipes"} into one of your own. The new recipe keeps a link back to its sources.</p>
-    <div class="tabs"><button data-m="blend">Blend with Claude</button><button data-m="hand">Pick parts by hand</button></div>
+    <p class="help">Combine parts of different recipes into one of your own. The new recipe keeps a link back to the recipes it used.</p>
+    <div class="src-block" style="gap:8px">
+      <label class="field"><span>Recipes in the studio</span>
+        <input id="rAdd" type="text" placeholder="Search your recipes to add one" autocomplete="off" aria-label="Search recipes to add"></label>
+      <div class="chips" id="rIn"></div>
+      <div class="row" id="rFound"></div>
+    </div>
+    <div class="tabs"><button data-m="hand">Pick parts</button><button data-m="blend">Blend with Claude</button></div>
     <div id="rPane"></div><div id="rStatus"></div>`);
-  const pane = $("#rPane", sh), status = $("#rStatus", sh);
-  const lineage = picked.map(r => ({id: r.id, title: r.title}));
+  const pane = $("#rPane", sh), status = $("#rStatus", sh), addBox = $("#rAdd", sh);
+  const setStatus = (html, err) => status.innerHTML = html ? `<div class="status${err ? " err" : ""}">${html}</div>` : "";
+  const syncTray = () => { S.tray = new Set(picked.map(r => r.id)); render(); };
+
+  /* --- which recipes are in the studio --- */
+  const drawSources = () => {
+    $("#rIn", sh).innerHTML = picked.length
+      ? picked.map(r => `<span class="chip course">${esc(r.title)}<button class="rm-x" data-rm="${esc(r.id)}" aria-label="Remove ${esc(r.title)} from the studio">✕</button></span>`).join("")
+      : `<span class="help">No recipes yet. Search above, or tap “+ Remix” on any recipe card.</span>`;
+    const q = str(addBox.value).toLowerCase(), have = new Set(picked.map(r => r.id));
+    const pool = S.recipes.filter(r => !have.has(r.id));
+    const found = q ? pool.filter(r => [r.title, r.cuisine, r.course, ...r.tags].join(" ").toLowerCase().includes(q))
+                    : (picked.length ? [] : [...pool].sort((a, b) => b.createdAt - a.createdAt));
+    $("#rFound", sh).innerHTML = found.slice(0, 8).map(r => `<button class="btn small" data-add="${esc(r.id)}">+ ${esc(r.title)}</button>`).join("")
+      + (q && !found.length ? `<span class="help">No other recipes match “${esc(q)}”.</span>` : "");
+  };
+  sh.addEventListener("click", e => {
+    const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
+    if (add) {
+      const r = S.recipes.find(x => x.id === add.dataset.add);
+      if (r && !picked.some(p => p.id === r.id)) { picked.push(r); syncTray(); addBox.value = ""; drawSources(); draw(); }
+    } else if (rm) {
+      const id = rm.dataset.rm, i = picked.findIndex(p => p.id === id);
+      if (i >= 0) { picked.splice(i, 1); [...chosen].forEach(k => { if (k.split("|")[1] === id) chosen.delete(k); }); syncTray(); drawSources(); draw(); }
+    }
+  });
+  addBox.addEventListener("input", drawSources);
+
+  /* --- picks -> combinePicks input (studio order: recipe, then section, then line) --- */
+  const currentPicks = () => {
+    const picks = [];
+    picked.forEach((r, ri) => {
+      r.ingredients.forEach((g, gi) => g.items.forEach((_, ii) => { if (chosen.has(keyI(r.id, gi, ii))) picks.push({r: ri, k: "i", g: gi, i: ii}); }));
+      r.steps.forEach((_, si) => { if (chosen.has(keyS(r.id, si))) picks.push({r: ri, k: "s", i: si}); });
+    });
+    return combinePicks(picked, picks);
+  };
+  const sectionKeys = (r, kind, g) => kind === "s" ? r.steps.map((_, si) => keyS(r.id, si)) : r.ingredients[g].items.map((_, ii) => keyI(r.id, g, ii));
+  const syncChecks = () => {
+    pane.querySelectorAll("[data-key]").forEach(c => { c.checked = chosen.has(c.dataset.key); });
+    pane.querySelectorAll("[data-sec]").forEach(c => {
+      const r = picked[+c.dataset.r]; if (!r) return;
+      const keys = sectionKeys(r, c.dataset.sec, +c.dataset.g), n = keys.filter(k => chosen.has(k)).length;
+      c.checked = n > 0 && n === keys.length; c.indeterminate = n > 0 && n < keys.length;
+    });
+    const res = currentPicks(), ni = res.ingredients.reduce((s, g) => s + g.items.length, 0);
+    const cnt = $("#rCount", sh); if (cnt) cnt.textContent = ni || res.steps.length ? `Picked ${ni} ingredient${ni === 1 ? "" : "s"} and ${res.steps.length} step${res.steps.length === 1 ? "" : "s"}` : "Nothing picked yet";
+  };
+  pane.addEventListener("change", e => {
+    const c = e.target;
+    if (c.dataset.key) c.checked ? chosen.add(c.dataset.key) : chosen.delete(c.dataset.key);
+    else if (c.dataset.sec) { const r = picked[+c.dataset.r]; if (r) sectionKeys(r, c.dataset.sec, +c.dataset.g).forEach(k => c.checked ? chosen.add(k) : chosen.delete(k)); }
+    else return;
+    syncChecks();
+  });
+
+  const lineageNote = used => "Built from: " + used.map(u => u.title).join(", ");
+  const openDraft = (r, banner) => { S.tray.clear(); render(); openEditor(r, {isNew: true, title: "Your remix", banner: `<div class="status">${banner}</div>`}); };
+  const runClaude = async (label, prompt, used) => {
+    const ctl = new AbortController(); window.__abort = ctl;
+    setStatus(`<div class="spinner"></div><span>${label}</span><span style="flex:1"></span><button class="btn small" id="rStop">Stop</button>`);
+    $("#rStop", sh).onclick = () => ctl.abort();
+    try {
+      const out = await sample.json(prompt, {signal: ctl.signal, cache: false});
+      window.__abort = null;
+      const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceType: "remix", remixOf: used, createdAt: Date.now()});
+      if (!r) { setStatus("Claude's answer couldn't be read as a recipe. Try again.", true); return null; }
+      return r;
+    } catch (e) { window.__abort = null; setStatus(esc(sampleErr(e)), e?.code !== "cancelled"); return null; }
+  };
+
   const draw = () => {
     sh.querySelectorAll("[data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
-    status.innerHTML = "";
+    setStatus("");
+    if (!picked.length) { pane.innerHTML = `<div class="empty"><h3>Pick recipes to combine</h3><span>Add two or more recipes above. Then take whole sections or single lines from each one.</span></div>`; return; }
     if (mode === "blend") {
       pane.innerHTML = `
-        <div class="chips">${picked.map(r => `<span class="chip course">${esc(r.title)}</span>`).join("")}</div>
         <label class="field"><span>What should the new recipe be?</span>
           <textarea id="rAsk" placeholder="e.g. Use the crust from the first recipe and the filling from the second. Make it dairy-free and scale it for 8."></textarea>
           <small>Leave blank and Claude will combine the best parts into one coherent recipe.</small></label>
-        <div class="row"><button class="btn primary" id="rGo" ${sample ? "" : "disabled"}>Blend into a new recipe</button></div>`;
+        <div class="row"><button class="btn primary" id="rGo" ${sample ? "" : "disabled"}>Blend into a new recipe</button></div>
+        ${sample ? "" : `<p class="help">Claude isn't available in this view. Use Pick parts instead.</p>`}`;
       $("#rGo", sh).onclick = async () => {
-        const ctl = new AbortController(); window.__abort = ctl;
-        status.innerHTML = `<div class="status"><div class="spinner"></div><span>Claude is writing your remix…</span><span style="flex:1"></span><button class="btn small" id="rStop">Stop</button></div>`;
-        $("#rStop", sh).onclick = () => ctl.abort();
         const ask = str($("#rAsk", sh).value) || "Combine the strongest elements of these recipes into one coherent new recipe.";
         const src = picked.map(r => ({title: r.title, servings: r.servings, ingredients: r.ingredients, steps: r.steps, notes: r.notes, course: r.course, cuisine: r.cuisine}));
-        try {
-          const out = await sample.json(`You are helping a home cook create their own recipe by combining recipes they saved. Follow their direction. Make quantities consistent with one serving size, merge duplicate ingredients, order steps so they can actually be cooked, and keep it realistic. In "notes", briefly say which parts came from which source recipe and anything they should test.
+        const used = picked.map(r => ({id: r.id, title: r.title}));
+        const r = await runClaude("Claude is writing your remix…", `You are helping a home cook create their own recipe by combining recipes they saved. Follow their direction. Make quantities consistent with one serving size, merge duplicate ingredients, order steps so they can actually be cooked, and keep it realistic. In "notes", briefly say which parts came from which source recipe and anything they should test.
 
 THEIR DIRECTION: ${ask}
 
@@ -1245,41 +1358,64 @@ EXISTING COOKBOOKS: ${JSON.stringify(allCookbooks())}
 SOURCE RECIPES: ${JSON.stringify(src).slice(0, 80000)}
 
 Reply with only JSON in this shape (title should be a fresh name for the new dish):
-${SCHEMA}`, {signal: ctl.signal, cache: false});
-          window.__abort = null;
-          const r = normalizeRecipe(cleanClaudeRecipe(out), {sourceType: "remix", remixOf: lineage, createdAt: Date.now()});
-          if (!r) { status.innerHTML = `<div class="status err">Claude's answer couldn't be read as a recipe. Try again.</div>`; return; }
-          S.tray.clear(); render();
-          openEditor(r, {isNew: true, title: "Your remix", banner: `<div class="status">Claude's draft of your remix. Adjust anything, then save it as your own.</div>`});
-        } catch (e) { window.__abort = null; status.innerHTML = `<div class="status${e?.code === "cancelled" ? "" : " err"}">${esc(sampleErr(e))}</div>`; }
+${SCHEMA}`, used);
+        if (r && sh.isConnected) openDraft(r, "Claude's draft of your remix. Adjust anything, then save it as your own.");
       };
-    } else {
-      pane.innerHTML = picked.map((r, ri) => `<div class="src-block"><h4>${esc(r.title)}</h4>
-        <div class="sub-label">Ingredients</div>
-        ${r.ingredients.map((g, gi) => g.items.map((it, ii) => `<label class="pickrow"><input type="checkbox" data-k="i" data-r="${ri}" data-g="${gi}" data-i="${ii}"><span>${g.section ? `<span class="help">${esc(g.section)} · </span>` : ""}${esc(it)}</span></label>`).join("")).join("") || `<span class="help">None listed</span>`}
-        <div class="sub-label">Steps</div>
-        ${r.steps.map((s, si) => `<label class="pickrow"><input type="checkbox" data-k="s" data-r="${ri}" data-i="${si}"><span>${si + 1}. ${esc(s)}</span></label>`).join("") || `<span class="help">None listed</span>`}
-        <div class="row"><button class="btn small" data-all="${ri}">Select all from this recipe</button></div></div>`).join("") +
-        `<div class="row"><button class="btn primary" id="rBuild">Build my recipe from selected parts</button></div>`;
-      pane.querySelectorAll("[data-all]").forEach(b => b.onclick = () => pane.querySelectorAll(`input[data-r="${b.dataset.all}"]`).forEach(c => c.checked = true));
-      $("#rBuild", sh).onclick = () => {
-        const ing = [], steps = [];
-        pane.querySelectorAll("input:checked").forEach(c => {
-          const r = picked[+c.dataset.r];
-          if (c.dataset.k === "i") {
-            const g = r.ingredients[+c.dataset.g], sec = picked.length > 1 ? (g.section ? `${g.section} (${r.title})` : r.title) : g.section;
-            let grp = ing.find(x => x.section === sec); if (!grp) ing.push(grp = {section: sec, items: []});
-            grp.items.push(g.items[+c.dataset.i]);
-          } else steps.push(r.steps[+c.dataset.i]);
-        });
-        if (!ing.length && !steps.length) { status.innerHTML = `<div class="status err">Tick at least one ingredient or step.</div>`; return; }
-        const r = normalizeRecipe({title: "My " + picked[0].title.toLowerCase().replace(/^(the|my)\s+/, ""), ingredients: ing, steps, course: picked[0].course, cuisine: picked[0].cuisine, tags: [...new Set(picked.flatMap(p => p.tags))].slice(0, 6), sourceType: "remix", remixOf: lineage, notes: "Built from: " + picked.map(p => p.title).join(", ")});
-        S.tray.clear(); render();
-        openEditor(r, {isNew: true, title: "Your remix", banner: `<div class="status">Your picks are in. Rename it, reorder steps, and tweak quantities, then save.</div>`});
-      };
+      return;
     }
+    pane.innerHTML = picked.map((r, ri) => `<div class="src-block"><h4>${esc(r.title)}</h4>
+      <div class="sub-label">Ingredients</div>
+      ${r.ingredients.length ? r.ingredients.map((g, gi) => `
+        <label class="pickrow pick-sec"><input type="checkbox" data-sec="i" data-r="${ri}" data-g="${gi}"><span>${esc(g.section || "All ingredients")} <span class="help">· take all ${g.items.length}</span></span></label>
+        ${g.items.map((it, ii) => `<label class="pickrow pick-line"><input type="checkbox" data-key="${esc(keyI(r.id, gi, ii))}"><span>${esc(it)}</span></label>`).join("")}`).join("") : `<span class="help">No ingredients listed</span>`}
+      <div class="sub-label">Steps</div>
+      ${r.steps.length ? `<label class="pickrow pick-sec"><input type="checkbox" data-sec="s" data-r="${ri}"><span>All steps <span class="help">· take all ${r.steps.length}</span></span></label>
+        ${r.steps.map((s, si) => `<label class="pickrow pick-line"><input type="checkbox" data-key="${esc(keyS(r.id, si))}"><span>${si + 1}. ${esc(s)}</span></label>`).join("")}` : `<span class="help">No steps listed</span>`}
+      </div>`).join("") + `
+      <div class="row"><button class="btn primary" id="rBuild">Build my recipe</button>
+        ${sample ? `<button class="btn" id="rTidy">Tidy with Claude</button>` : ""}<span class="help" id="rCount"></span></div>
+      ${sample ? `<p class="help">“Build my recipe” keeps your picks exactly as they are. “Tidy with Claude” uses only your picks, merges duplicate ingredients, puts the steps in a cookable order and evens out amounts. You check either one before saving.</p>` : ""}`;
+    syncChecks();
+    const picksOrError = () => {
+      const res = currentPicks();
+      if (!res.ingredients.length && !res.steps.length) { setStatus("Tick at least one ingredient or step.", true); return null; }
+      return res;
+    };
+    $("#rBuild", sh).onclick = () => {
+      const res = picksOrError(); if (!res) return;
+      const main = picked.find(p => p.id === res.used[0].id) || picked[0];
+      const usedRecipes = picked.filter(p => res.used.some(u => u.id === p.id));
+      const r = normalizeRecipe({title: "My " + main.title.toLowerCase().replace(/^(the|my)\s+/, ""), ingredients: res.ingredients, steps: res.steps,
+        course: main.course, cuisine: main.cuisine, tags: [...new Set(usedRecipes.flatMap(p => p.tags))].slice(0, 6),
+        sourceType: "remix", remixOf: res.used, notes: lineageNote(res.used)});
+      openDraft(r, "Your picks are in. Rename it, reorder steps, and tweak amounts, then save.");
+    };
+    const tidy = $("#rTidy", sh);
+    if (tidy) tidy.onclick = async () => {
+      const res = picksOrError(); if (!res) return;
+      tidy.disabled = true;
+      const usedRecipes = picked.filter(p => res.used.some(u => u.id === p.id));
+      const r = await runClaude("Claude is tidying your picks…", `A home cook assembled a new recipe by hand from parts of recipes they saved. Tidy it into one recipe they can cook.
+Rules:
+- Use ONLY the picked ingredients and steps below. Don't add new ingredients or steps, except a step that's needed to join two parts (say so in "notes").
+- Merge duplicate ingredients (add the amounts when the units match) and drop the recipe-name labels from section names, keeping useful sections like "Crust" or "Sauce".
+- Put the steps in an order that can actually be cooked, and write each step clearly.
+- Make the amounts consistent for one batch. If the source recipes make different amounts, scale the smaller part to match and say so in "notes".
+- Give it a fresh, short title. In "notes", say what you merged or changed, and which recipe each part came from.
+
+SOURCE RECIPES (for servings and context only): ${JSON.stringify(usedRecipes.map(p => ({title: p.title, servings: p.servings, course: p.course, cuisine: p.cuisine}))).slice(0, 4000)}
+PICKED INGREDIENTS (by section): ${JSON.stringify(res.ingredients).slice(0, 40000)}
+PICKED STEPS (in the order picked): ${JSON.stringify(res.steps).slice(0, 40000)}
+EXISTING COOKBOOKS: ${JSON.stringify(allCookbooks())}
+
+Reply with only JSON in this shape:
+${SCHEMA}`, res.used);
+      if (sh.isConnected) tidy.disabled = false;
+      if (r && sh.isConnected) openDraft(r, "Claude tidied your picks. Compare it with what you picked, change anything, then save.");
+    };
   };
   sh.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+  drawSources();
   draw();
 }
 
