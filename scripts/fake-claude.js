@@ -36,7 +36,7 @@
   // Fake Claude: records each prompt in fake.prompts and answers with fake.sampleReply (set it from the console).
   fake.prompts = []; fake.sampleReply = { title: "Fake reply" };
   const sample = Object.assign(async prompt => { fake.prompts.push(prompt); await wait(); return { text: JSON.stringify(fake.sampleReply), truncated: false }; }, {
-    json: async prompt => { fake.prompts.push(prompt); await wait(); return JSON.parse(JSON.stringify(fake.sampleReply)); },
+    json: async prompt => { fake.prompts.push(prompt); await new Promise(r => setTimeout(r, fake.sampleDelay || 30)); return JSON.parse(JSON.stringify(fake.sampleReply)); },
     limits: async () => ({ maxPromptBytes: 262144 })
   });
   // Seed: one readable recipe, one from a "newer" format, one damaged.
